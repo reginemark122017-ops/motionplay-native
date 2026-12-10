@@ -2,6 +2,10 @@
 
 ## Unreleased — MotionPlay AI v2.0 Alpha
 
+- Reviewed the Huawei P30 Pro screen recording and adjusted the pose-derived glove anchor toward the palm. Delayed AI replay can retain a live hand track when it passes forward/backward flow validation and remains near the fresh landmark.
+- Replaced per-frame FPS estimates with one-second counts for rendering, analysis, visible tracking output and successful AI results. Renamed both age readings to identify their source and clear stale rate and inference readings. Added tests for palm placement, intermittent tracking and stalled rates.
+- Compiled the pure Kotlin tracking and diagnostics code with Kotlin 2.1.21 and passed all five JUnit tests. The revised Android APK and on-device behavior await verification.
+
 - Migrated camera permission handling to the AndroidX Activity Result API, removing the legacy callback override with its array signature mismatch against Kotlin-based ComponentActivity versions.
 - Added a GitHub Actions failure summary that surfaces Kotlin compiler diagnostics from the last build attempt while retaining the complete logs as an artifact.
 

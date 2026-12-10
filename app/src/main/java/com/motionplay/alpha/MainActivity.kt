@@ -32,8 +32,10 @@ private data class TrackingFrame(
     val aiStamp: Long = 0,
     val width: Int = 640,
     val height: Int = 480,
-    val fps: Float = 0f
+    val analyzerFps: Int = 0,
+    val trackedFps: Int = 0
 )
+// Pose supplies wrist, pinky, index and thumb landmarks for each hand.
 private val handLandmarks = listOf(intArrayOf(15, 17, 19, 21), intArrayOf(16, 18, 20, 22))
 class MainActivity:ComponentActivity(){
     private val cameraThread=Executors.newSingleThreadExecutor()
@@ -41,8 +43,9 @@ class MainActivity:ComponentActivity(){
     private val busy=AtomicBoolean(false)
     @Volatile private var pose:PoseLandmarker?=null
     @Volatile private var anchor:Sample?=null
-    @Volatile private var inference=0L
-    @Volatile private var aiFps=0f
+    private data class AiDiagnostics(val inferenceMs: Long, val fps: Int, val completedAt: Long)
+    @Volatile private var aiDiagnostics: AiDiagnostics? = null
+    private val aiRate = EventRate()
     @Volatile private var modelStatus = "Loading CPU model"
     @Volatile private var cameraStatus = ""
     @Volatile private var destroyed = false
@@ -54,7 +57,6 @@ class MainActivity:ComponentActivity(){
     private var usedAnchor=0L
     private var hands=emptyList<Hand>()
     private var handStamp=0L
-    private var lastAi=0L
     private lateinit var preview:PreviewView
     private lateinit var game:Arena
     private var provider:ProcessCameraProvider?=null
@@ -144,18 +146,35 @@ class MainActivity:ComponentActivity(){
         history.addLast(Pair(now,gray))
         while(history.size>12)history.removeFirst()
         val a=anchor
+        val previousFrame = prev
         if(a!=null && a.stamp!=usedAnchor){
             hands=if (now-a.stamp<350 && (history.peekFirst()?.first ?: now) <= a.stamp) {
                 var old=a.frame
                 var corrected=a.hands
-                for((stamp,next) in history){if(stamp>a.stamp){corrected=corrected.mapNotNull{Flow.move(old,next,it)};old=next}}
-                corrected
+                for ((stamp, next) in history) {
+                    if (corrected.isEmpty()) break
+                    if (stamp > a.stamp) {
+                        corrected = corrected.mapNotNull { Flow.move(old, next, it) }
+                        old = next
+                    }
+                }
+                // A blurred historical frame can break replay even when the live track is valid.
+                val recovered = if (previousFrame != null && now - handStamp < 180) {
+                    hands.filter { current ->
+                        a.hands.any { it.side == current.side } &&
+                            corrected.none { it.side == current.side }
+                    }.mapNotNull { Flow.move(previousFrame, gray, it) }.filter { current ->
+                        val seed = a.hands.first { it.side == current.side }
+                        hypot(current.x - seed.x, current.y - seed.y) < .3f
+                    }
+                } else emptyList()
+                corrected + recovered
             }else emptyList()
-            usedAnchor=a.stamp;handStamp=now
-        }else if(prev!=null && now-handStamp<350 && a!=null && now-a.stamp<650){
-            hands=hands.mapNotNull{Flow.move(prev!!,gray,it)}
-            if(hands.isNotEmpty())handStamp=now
+            usedAnchor = a.stamp
+        }else if(previousFrame!=null && now-handStamp<350 && a!=null && now-a.stamp<650){
+            hands=hands.mapNotNull{Flow.move(previousFrame,gray,it)}
         }else hands=emptyList()
+        if (hands.isNotEmpty()) handStamp = now
         prev=gray
         game.updateHands(hands, now, a?.stamp ?: 0L, frame.width, frame.height)
         val detector = pose ?: return
@@ -175,20 +194,16 @@ class MainActivity:ComponentActivity(){
                 val result = try { detector.detectForVideo(mp, timestamp) } finally { mp.close() }
                 val detected = result.landmarks().firstOrNull()
                 val output = if (detected == null) emptyList() else handLandmarks.mapIndexedNotNull { side, ids ->
-                    val visible = ids.map { detected[it] }.filter {
-                        it.visibility().orElse(1f) > 0.35f && it.x().isFinite() && it.y().isFinite()
+                    val points = ids.map { id ->
+                        detected[id].takeIf {
+                            it.visibility().orElse(1f) > 0.35f && it.x().isFinite() && it.y().isFinite()
+                        }?.let { Hand(it.x(), it.y(), side) }
                     }
-                    if (visible.isEmpty()) null else Hand(
-                        visible.map { it.x() }.average().toFloat(),
-                        visible.map { it.y() }.average().toFloat(),
-                        side
-                    )
+                    palmCenter(points[0], points[1], points[2], points[3])
                 }
                 anchor = Sample(output, gray, now)
                 val end = SystemClock.elapsedRealtime()
-                inference = end - begin
-                if (lastAi > 0) aiFps = 1000f / (end - lastAi).coerceAtLeast(1)
-                lastAi = end
+                aiDiagnostics = AiDiagnostics(end - begin, aiRate.update(end, true), end)
                 modelStatus = ""
             } catch (e: Exception) {
                 modelStatus = "AI: " + e.message
@@ -216,8 +231,9 @@ class MainActivity:ComponentActivity(){
     inner class Arena:View(this@MainActivity){
         private val paint=Paint(3)
         @Volatile private var tracking = TrackingFrame()
-        private var renderFps=0f
-        private var lastDraw=0L
+        private val renderRate = EventRate()
+        private val analyzerRate = EventRate()
+        private val trackedRate = EventRate()
         private var score=0
         private var start=0L
         private var kids=true
@@ -235,9 +251,10 @@ class MainActivity:ComponentActivity(){
             c.drawCircle(23f,54f,10f,p)
         }
         fun updateHands(hands: List<Hand>, stamp: Long, aiStamp: Long, width: Int, height: Int) {
-            val last = tracking.stamp
-            val fps = if (last > 0 && hands.isNotEmpty()) 1000f / (stamp - last).coerceAtLeast(1) else 0f
-            tracking = TrackingFrame(hands, stamp, aiStamp, width, height, fps)
+            tracking = TrackingFrame(
+                hands, stamp, aiStamp, width, height,
+                analyzerRate.update(stamp, true), trackedRate.update(stamp, hands.isNotEmpty())
+            )
         }
         private fun label(c:Canvas,s:String,x:Float,y:Float,size:Float=24f){
             paint.color=Color.WHITE;paint.textSize=size;paint.setShadowLayer(3f,1f,1f,Color.BLACK);c.drawText(s,x,y,paint);paint.clearShadowLayer()
@@ -257,10 +274,10 @@ class MainActivity:ComponentActivity(){
         private fun spawn(){tx=(0.15+Math.random()*.7).toFloat();ty=(0.2+Math.random()*.55).toFloat()}
         override fun onDraw(c:Canvas){
             super.onDraw(c)
-            val now=SystemClock.elapsedRealtime()
-            if(lastDraw>0)renderFps=renderFps*.9f+100f/(now-lastDraw).coerceAtLeast(1)
-            lastDraw=now
             val frame = tracking
+            val ai = aiDiagnostics
+            val now=SystemClock.elapsedRealtime()
+            val renderFps = renderRate.update(now, true)
             val pts = if (now - frame.stamp < 180) {
                 frame.hands.associate { it.side to position(it, frame) }
             } else emptyMap()
@@ -294,9 +311,14 @@ class MainActivity:ComponentActivity(){
             for(p in pts.values){val s=height*.12f;c.drawBitmap(glove,null,RectF(p.first-s/2,p.second-s/2,p.first+s/2,p.second+s/2),paint)}
             previous=pts
             paint.color=Color.argb(180,0,0,0);c.drawRect(0f,height-65f,width.toFloat(),height.toFloat(),paint)
-            label(c,"Render ${renderFps.toInt()} FPS | AI ${aiFps.toInt()} FPS | Flow ${if(pts.isEmpty())0 else frame.fps.toInt()} FPS | inference ${inference}ms",12f,height-38f,19f)
+            val analysisCurrent = now - frame.stamp < 1_000
+            val currentAi = ai?.takeIf { now - it.completedAt < 1_000 }
+            val inferenceLabel = currentAi?.let { "${it.inferenceMs}ms" } ?: "--"
+            label(c,"FPS  Render $renderFps | Analyzer ${if (analysisCurrent) frame.analyzerFps else 0} | Tracked ${if (analysisCurrent) frame.trackedFps else 0} | AI ${currentAi?.fps ?: 0} | Infer $inferenceLabel",12f,height-38f,19f)
             val status = cameraStatus.ifEmpty { modelStatus }
-            label(c,"Frame age ${if(frame.stamp==0L)"--" else (now-frame.stamp).toString()}ms | AI age ${if(frame.aiStamp==0L)"--" else (now-frame.aiStamp).toString()}ms | CPU $status",12f,height-12f,18f)
+            val frameAge = if (frame.stamp == 0L) "--" else "${now - frame.stamp}ms"
+            val aiAge = if (frame.aiStamp == 0L) "--" else "${now - frame.aiStamp}ms"
+            label(c,"Analyzer age $frameAge | AI source age $aiAge | CPU $status",12f,height-12f,18f)
             postInvalidateOnAnimation()
         }
         override fun onTouchEvent(e:android.view.MotionEvent):Boolean{

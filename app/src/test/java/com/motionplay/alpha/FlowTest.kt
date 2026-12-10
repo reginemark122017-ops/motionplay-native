@@ -8,6 +8,17 @@ import kotlin.random.Random
 
 class FlowTest {
     @Test
+    fun palmAnchorPrefersIndexAndPinkyOverThumb() {
+        val center = checkNotNull(palmCenter(
+            Hand(.5f, .8f, 1), Hand(.4f, .4f, 1), Hand(.6f, .4f, 1), Hand(.1f, .5f, 1)
+        ))
+        assertEquals(.5f, center.x, .001f)
+        assertEquals(.48f, center.y, .001f)
+        assertEquals(1, center.side)
+        assertNull(palmCenter(null, null, null, null))
+    }
+
+    @Test
     fun tracksTranslationAndKeepsHandIdentity() {
         val size = 80
         val random = Random(7)

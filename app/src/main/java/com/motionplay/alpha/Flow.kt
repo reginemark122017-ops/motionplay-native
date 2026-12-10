@@ -2,6 +2,22 @@ package com.motionplay.alpha
 import kotlin.math.*
 
 data class Hand(val x: Float, val y: Float, val side: Int = 0)
+
+internal fun palmCenter(wrist: Hand?, pinky: Hand?, index: Hand?, thumb: Hand?): Hand? {
+    if (pinky != null && index != null) {
+        val center = Hand((pinky.x + index.x) / 2, (pinky.y + index.y) / 2, index.side)
+        return if (wrist == null) center else center.copy(
+            x = center.x * .8f + wrist.x * .2f,
+            y = center.y * .8f + wrist.y * .2f
+        )
+    }
+    val visible = listOfNotNull(wrist, pinky, index, thumb)
+    val first = visible.firstOrNull() ?: return null
+    return first.copy(
+        x = visible.map { it.x }.average().toFloat(),
+        y = visible.map { it.y }.average().toFloat()
+    )
+}
 data class Gray(val w: Int, val h: Int, val pixels: ByteArray) {
     fun at(x: Int,y: Int) = pixels[y*w+x].toInt() and 255
 }
