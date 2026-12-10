@@ -330,6 +330,21 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Summarize Kotlin compiler errors
+        if: failure()
+        shell: bash
+        run: |
+          LOG=$(find build-logs -maxdepth 1 -name 'attempt-*.log' 2>/dev/null | sort | tail -n 1) || exit 0
+          if [ -z "$LOG" ] || ! grep -q '^e: ' "$LOG"; then
+            exit 0
+          fi
+          {
+            echo '### Kotlin compiler errors'
+            echo '~~~text'
+            grep '^e: ' "$LOG" | sed -n '1,40p'
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # 16. Upload logs if compilation fails
       - name: Upload build error logs
         if: failure()

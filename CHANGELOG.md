@@ -2,6 +2,9 @@
 
 ## Unreleased — MotionPlay AI v2.0 Alpha
 
+- Migrated camera permission handling to the AndroidX Activity Result API, removing the legacy callback override with its array signature mismatch against Kotlin-based ComponentActivity versions.
+- Added a GitHub Actions failure summary that surfaces Kotlin compiler diagnostics from the last build attempt while retaining the complete logs as an artifact.
+
 - CameraX now uses a shared preview and analysis viewport with 640×480 preferred analysis and a lower-resolution fallback. PreviewView uses its performance mode, which can select a SurfaceView on supported devices.
 - Optical flow now samples the Y plane directly, honoring crop, rotation and plane strides. The analyzer converts a downsampled YUV frame to RGB only for a free MediaPipe worker. Patch matching reuses pixel differences within each search while retaining the original texture, cost and forward/backward checks.
 - MediaPipe keeps one inference in flight and submits strictly increasing video timestamps. Shutdown drains camera submissions before closing the detector. Camera and model errors appear independently in diagnostics.

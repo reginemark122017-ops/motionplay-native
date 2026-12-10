@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.*
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.*
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -59,6 +60,12 @@ class MainActivity:ComponentActivity(){
     private var provider:ProcessCameraProvider?=null
     private val sounds=android.media.SoundPool.Builder().setMaxStreams(2).build()
     private var pop=0
+    private val requestCameraPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) preview.doOnLayout { startCamera() }
+            else cameraStatus = "Camera permission required"
+        }
+
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
         pop=sounds.load(this,R.raw.pop,1)
@@ -81,16 +88,10 @@ class MainActivity:ComponentActivity(){
             }
         }
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED) preview.doOnLayout { startCamera() }
-        else requestPermissions(arrayOf(Manifest.permission.CAMERA),7)
+        else requestCameraPermission.launch(Manifest.permission.CAMERA)
     }
     override fun onWindowFocusChanged(f:Boolean){super.onWindowFocusChanged(f);if(f)immersive()}
     private fun immersive(){window.decorView.systemUiVisibility=5894}
-    override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) {
-        super.onRequestPermissionsResult(r, p, g)
-        if (r != 7) return
-        if (g.firstOrNull() == PackageManager.PERMISSION_GRANTED) preview.doOnLayout { startCamera() }
-        else cameraStatus = "Camera permission required"
-    }
     private fun startCamera(){
         if (destroyed || analysis != null) return
         val future = ProcessCameraProvider.getInstance(this)
