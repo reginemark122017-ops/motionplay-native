@@ -2,3 +2,5 @@
 **/build/
 local.properties
 app/src/main/assets/*.task
+
+echo '*:Zone.Identifier' >> .gitignore*:Zone.Identifier
