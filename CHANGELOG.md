@@ -2,6 +2,9 @@
 
 ## Unreleased — MotionPlay AI v2.0 Alpha
 
+- Reviewed the third P30 Pro recording. Added a wider optical-flow recovery search for missed or fast movements, requiring three agreeing forward/backward patches and limiting wider searches during historical replay.
+- Added an optional per-round one-hand lock selected by the hand that starts a dwell, or by the hand nearest Play when starting by touch. The lock requires a matching shoulder position and span, pauses if the match is lost, and clears for replay. The same hand now has to complete the dwell. Added regression tests for fast translation and pose lock rejection.
+
 - Compared the follow-up P30 Pro recording and addressed a tracking dead zone near the frame edges. Optical flow now clips its search to valid candidate centers, retains forward/backward consistency checks, and computes the same matching cost with integer arithmetic.
 - Ignore off-screen pose anchors and show the current number of visible hands separately from the rolling Tracked FPS. Added regression coverage for movement into the edge search margin.
 

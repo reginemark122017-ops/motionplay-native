@@ -59,4 +59,25 @@ class FlowTest {
         assertEquals(start.y, result.y, .001f)
         assertEquals(start.side, result.side)
     }
+
+    @Test
+    fun fastSearchRecoversALargeTranslation() {
+        val size = 96
+        val source = Random(21).nextBytes(size * size)
+        val shifted = ByteArray(source.size)
+        val dx = 14
+        val dy = 12
+        for (y in 0 until size - dy) {
+            for (x in 0 until size - dx) {
+                shifted[(y + dy) * size + x + dx] = source[y * size + x]
+            }
+        }
+        val before = Gray(size, size, source)
+        val after = Gray(size, size, shifted)
+        val hand = Hand(.5f, .5f)
+        assertNull(Flow.move(before, after, hand, allowFast = false))
+        val result = checkNotNull(Flow.move(before, after, hand))
+        assertEquals(.5f + dx.toFloat() / size, result.x, .001f)
+        assertEquals(.5f + dy.toFloat() / size, result.y, .001f)
+    }
 }

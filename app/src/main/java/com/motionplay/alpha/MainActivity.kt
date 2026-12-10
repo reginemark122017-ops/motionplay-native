@@ -25,7 +25,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.*
 
-data class Sample(val hands: List<Hand>, val frame: Gray, val stamp: Long)
+private data class Sample(
+    val hands: List<Hand>, val frame: Gray, val stamp: Long, val shoulders: Shoulders?
+)
 private data class TrackingFrame(
     val hands: List<Hand> = emptyList(),
     val stamp: Long = 0,
@@ -33,7 +35,8 @@ private data class TrackingFrame(
     val width: Int = 640,
     val height: Int = 480,
     val analyzerFps: Int = 0,
-    val trackedFps: Int = 0
+    val trackedFps: Int = 0,
+    val shoulders: Shoulders? = null
 )
 // Pose supplies wrist, pinky, index and thumb landmarks for each hand.
 private val handLandmarks = listOf(intArrayOf(15, 17, 19, 21), intArrayOf(16, 18, 20, 22))
@@ -43,6 +46,7 @@ class MainActivity:ComponentActivity(){
     private val busy=AtomicBoolean(false)
     @Volatile private var pose:PoseLandmarker?=null
     @Volatile private var anchor:Sample?=null
+    @Volatile private var handLock: HandLock? = null
     private data class AiDiagnostics(val inferenceMs: Long, val fps: Int, val completedAt: Long)
     @Volatile private var aiDiagnostics: AiDiagnostics? = null
     private val aiRate = EventRate()
@@ -146,25 +150,30 @@ class MainActivity:ComponentActivity(){
         history.addLast(Pair(now,gray))
         while(history.size>12)history.removeFirst()
         val a=anchor
+        val lock = handLock
         val previousFrame = prev
-        if(a!=null && a.stamp!=usedAnchor){
+        if (lock != null && !lock.accepts(a?.shoulders)) {
+            hands = emptyList()
+            usedAnchor = a?.stamp ?: 0L
+        } else if(a!=null && a.stamp!=usedAnchor){
+            val seeds = if (lock == null) a.hands else a.hands.filter { it.side == lock.side }
             hands=if (now-a.stamp<350 && (history.peekFirst()?.first ?: now) <= a.stamp) {
                 var old=a.frame
-                var corrected=a.hands
+                var corrected=seeds
                 for ((stamp, next) in history) {
                     if (corrected.isEmpty()) break
                     if (stamp > a.stamp) {
-                        corrected = corrected.mapNotNull { Flow.move(old, next, it) }
+                        corrected = corrected.mapNotNull { Flow.move(old, next, it, allowFast = now - stamp <= 80) }
                         old = next
                     }
                 }
                 // A blurred historical frame can break replay even when the live track is valid.
                 val recovered = if (previousFrame != null && now - handStamp < 180) {
                     hands.filter { current ->
-                        a.hands.any { it.side == current.side } &&
+                        seeds.any { it.side == current.side } &&
                             corrected.none { it.side == current.side }
                     }.mapNotNull { Flow.move(previousFrame, gray, it) }.filter { current ->
-                        val seed = a.hands.first { it.side == current.side }
+                        val seed = seeds.first { it.side == current.side }
                         hypot(current.x - seed.x, current.y - seed.y) < .3f
                     }
                 } else emptyList()
@@ -174,9 +183,10 @@ class MainActivity:ComponentActivity(){
         }else if(previousFrame!=null && now-handStamp<350 && a!=null && now-a.stamp<650){
             hands=hands.mapNotNull{Flow.move(previousFrame,gray,it)}
         }else hands=emptyList()
+        if (lock != null) hands = hands.filter { it.side == lock.side }
         if (hands.isNotEmpty()) handStamp = now
         prev=gray
-        game.updateHands(hands, now, a?.stamp ?: 0L, frame.width, frame.height)
+        game.updateHands(hands, now, a?.stamp ?: 0L, frame.width, frame.height, a?.shoulders)
         val detector = pose ?: return
         if (!busy.compareAndSet(false, true)) return
         val input = try {
@@ -193,17 +203,21 @@ class MainActivity:ComponentActivity(){
                 val mp = BitmapImageBuilder(input).build()
                 val result = try { detector.detectForVideo(mp, timestamp) } finally { mp.close() }
                 val detected = result.landmarks().firstOrNull()
+                fun point(id: Int, side: Int): Hand? = detected?.getOrNull(id)?.takeIf {
+                    it.visibility().orElse(1f) > 0.35f && it.x().isFinite() && it.y().isFinite()
+                }?.let { Hand(it.x(), it.y(), side) }
+                val left = point(11, 0)
+                val right = point(12, 1)
+                val shoulders = if (left != null && right != null) {
+                    Shoulders.from(left, right, frame.width.toFloat() / frame.height)
+                } else null
                 val output = if (detected == null) emptyList() else handLandmarks.mapIndexedNotNull { side, ids ->
-                    val points = ids.map { id ->
-                        detected[id].takeIf {
-                            it.visibility().orElse(1f) > 0.35f && it.x().isFinite() && it.y().isFinite()
-                        }?.let { Hand(it.x(), it.y(), side) }
-                    }
+                    val points = ids.map { id -> point(id, side) }
                     palmCenter(points[0], points[1], points[2], points[3])?.takeIf {
                         it.x in 0f..1f && it.y in 0f..1f
                     }
                 }
-                anchor = Sample(output, gray, now)
+                anchor = Sample(output, gray, now, shoulders)
                 val end = SystemClock.elapsedRealtime()
                 aiDiagnostics = AiDiagnostics(end - begin, aiRate.update(end, true), end)
                 modelStatus = ""
@@ -240,6 +254,9 @@ class MainActivity:ComponentActivity(){
         private var start=0L
         private var kids=true
         private var dwell=0L
+        private var dwellSide: Int? = null
+        private var lockEnabled = false
+        private var lockMessage = ""
         private var blocked=0L
         private var tx=.5f;private var ty=.45f
         private var previous = emptyMap<Int, Pair<Float, Float>>()
@@ -252,10 +269,10 @@ class MainActivity:ComponentActivity(){
             for(i in 0..3)c.drawRoundRect(27f+i*11,13f,36f+i*11,56f,5f,5f,p)
             c.drawCircle(23f,54f,10f,p)
         }
-        fun updateHands(hands: List<Hand>, stamp: Long, aiStamp: Long, width: Int, height: Int) {
+        internal fun updateHands(hands: List<Hand>, stamp: Long, aiStamp: Long, width: Int, height: Int, shoulders: Shoulders?) {
             tracking = TrackingFrame(
                 hands, stamp, aiStamp, width, height,
-                analyzerRate.update(stamp, true), trackedRate.update(stamp, hands.isNotEmpty())
+                analyzerRate.update(stamp, true), trackedRate.update(stamp, hands.isNotEmpty()), shoulders
             )
         }
         private fun label(c:Canvas,s:String,x:Float,y:Float,size:Float=24f){
@@ -272,7 +289,27 @@ class MainActivity:ComponentActivity(){
             val t=(((x-a.first)*dx+(y-a.second)*dy)/(dx*dx+dy*dy+0.001f)).coerceIn(0f,1f)
             return hypot(x-a.first-t*dx,y-a.second-t*dy)<r
         }
-        private fun play(){score=0;start=SystemClock.elapsedRealtime();spawn();previous = emptyMap(); scoredFrame = tracking.stamp}
+        private fun play(side: Int? = null) {
+            val frame = tracking
+            val now = SystemClock.elapsedRealtime()
+            if (lockEnabled) {
+                val shoulders = frame.shoulders
+                val selected = if (side != null) frame.hands.find { it.side == side }
+                    else frame.hands.minByOrNull { hypot(it.x - .5f, it.y - .48f) }
+                if (shoulders == null || selected == null || now - frame.stamp >= 180 ||
+                    now - frame.aiStamp >= 350) {
+                    lockMessage = "Show your shoulders and playing hand"
+                    return
+                }
+                handLock = HandLock(selected.side, shoulders)
+            }
+            lockMessage = ""
+            score = 0
+            start = now
+            spawn()
+            previous = emptyMap()
+            scoredFrame = frame.stamp
+        }
         private fun spawn(){tx=(0.15+Math.random()*.7).toFloat();ty=(0.2+Math.random()*.55).toFloat()}
         override fun onDraw(c:Canvas){
             super.onDraw(c)
@@ -280,10 +317,13 @@ class MainActivity:ComponentActivity(){
             val ai = aiDiagnostics
             val now=SystemClock.elapsedRealtime()
             val renderFps = renderRate.update(now, true)
-            val pts = if (now - frame.stamp < 180) {
-                frame.hands.associate { it.side to position(it, frame) }
-            } else emptyMap()
             val active=start>0 && now-start<30000
+            if (!active) handLock = null
+            val lock = handLock
+            val pts = if (now - frame.stamp < 180 && (lock == null || lock.accepts(frame.shoulders))) {
+                frame.hands.filter { lock == null || it.side == lock.side }
+                    .associate { it.side to position(it, frame) }
+            } else emptyMap()
             if(active){
                 val x=tx*width;val y=ty*height;val r=height*.075f
                 paint.color=Color.rgb(240,70,100);c.drawOval(x-r,y-r*1.2f,x+r,y+r*1.2f,paint)
@@ -306,10 +346,33 @@ class MainActivity:ComponentActivity(){
                 val bx=width*.5f;val by=height*.48f
                 paint.color=Color.argb(220,20,100,170);c.drawRoundRect(bx-150,by-48,bx+150,by+48,18f,18f,paint)
                 label(c,if(start==0L)"PLAY BALLOON POP" else "REPLAY â€¢ Score $score",bx-135,by+8,23f)
-                val over=pts.values.any{abs(it.first-bx)<150 && abs(it.second-by)<48}
-                if(over && now>blocked){if(dwell==0L)dwell=now;if(now-dwell>800){play();blocked=now+1000;dwell=0}}else dwell=0
+                val over = pts.entries.filter {
+                    abs(it.value.first - bx) < 150 && abs(it.value.second - by) < 48
+                }
+                val hovering = over.find { it.key == dwellSide } ?: over.firstOrNull()
+                if (hovering != null && now > blocked) {
+                    if (dwellSide != hovering.key || dwell == 0L) {
+                        dwellSide = hovering.key
+                        dwell = now
+                    }
+                    if (now - dwell >= 800) {
+                        play(hovering.key)
+                        blocked = now + 1_000
+                        dwell = 0
+                    }
+                } else {
+                    dwell = 0
+                    dwellSide = null
+                }
                 label(c,"Hold hand over PLAY or tap. Kids: ${if(kids)"ON" else "OFF"} (tap top right)",20f,75f,20f)
+                if (lockMessage.isNotEmpty()) label(c, lockMessage, 20f, 104f, 20f)
             }
+            val lockLabel = when {
+                lock != null -> if (pts.isEmpty()) "Locked hand lost" else "One hand locked"
+                lockEnabled -> "Hand lock: ON"
+                else -> "Hand lock: OFF"
+            }
+            label(c, lockLabel, width * .42f, 40f, 22f)
             for(p in pts.values){val s=height*.12f;c.drawBitmap(glove,null,RectF(p.first-s/2,p.second-s/2,p.first+s/2,p.second+s/2),paint)}
             previous=pts
             paint.color=Color.argb(180,0,0,0);c.drawRect(0f,height-65f,width.toFloat(),height.toFloat(),paint)
@@ -326,6 +389,12 @@ class MainActivity:ComponentActivity(){
         override fun onTouchEvent(e:android.view.MotionEvent):Boolean{
             if(e.action==android.view.MotionEvent.ACTION_UP){
                 if(e.x>width*.8f && e.y<height*.25f)kids=!kids
+                else if ((start == 0L || SystemClock.elapsedRealtime() - start >= 30_000) &&
+                    e.x > width * .4f && e.x < width * .65f && e.y < 64f) {
+                    lockEnabled = !lockEnabled
+                    lockMessage = ""
+                    dwell = 0
+                }
                 else if(start==0L || SystemClock.elapsedRealtime()-start>=30000)play()
             }
             return true

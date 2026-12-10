@@ -23,8 +23,10 @@ data class Gray(val w: Int, val h: Int, val pixels: ByteArray) {
 }
 // Sparse local patch optical flow: zero-mean SAD, texture and reverse consistency checks.
 object Flow {
-    private fun match(a: Gray,b: Gray,x:Int,y:Int): Pair<Int,Int>? {
-        val r=4; val s=10
+    private val grid = intArrayOf(-4, 0, 4)
+
+    private fun match(a: Gray, b: Gray, x: Int, y: Int, s: Int): Pair<Int, Int>? {
+        val r = 4
         if (x < r || y < r || x >= a.w - r || y >= a.h - r) return null
         // Keep the reference patch intact and clip candidate centers at the image edges.
         val minDx = max(-s, r - x)
@@ -60,18 +62,27 @@ object Flow {
         }
         return if (best > 20 * reference.size * 100 || abs(bx) == s || abs(by) == s) null else Pair(bx, by)
     }
-    fun move(a:Gray,b:Gray,h:Hand):Hand? {
+    fun move(a: Gray, b: Gray, h: Hand, allowFast: Boolean = true): Hand? {
         if(a.w!=b.w || a.h!=b.h) return null
+        return move(a, b, h, 10) ?: if (allowFast) move(a, b, h, 18) else null
+    }
+
+    private fun move(a: Gray, b: Gray, h: Hand, radius: Int): Hand? {
         val x=(h.x*a.w).roundToInt(); val y=(h.y*a.h).roundToInt()
         val moves=mutableListOf<Pair<Int,Int>>()
-        for(oy in listOf(-4,0,4)) for(ox in listOf(-4,0,4)){
-            val p=match(a,b,x+ox,y+oy)?:continue
-            val q=match(b,a,x+ox+p.first,y+oy+p.second)?:continue
+        for(oy in grid) for(ox in grid){
+            // Use only the center and axial patches for the expensive recovery search.
+            if (radius > 10 && ox != 0 && oy != 0) continue
+            val p=match(a,b,x+ox,y+oy,radius)?:continue
+            val q=match(b,a,x+ox+p.first,y+oy+p.second,radius)?:continue
             if(abs(p.first+q.first)+abs(p.second+q.second)<=3) moves.add(p)
         }
         if(moves.size<3)return null
         val dx=moves.map{it.first}.sorted()[moves.size/2]
         val dy=moves.map{it.second}.sorted()[moves.size/2]
+        if (moves.count { abs(it.first - dx) + abs(it.second - dy) <= 3 } < 3) {
+            return null
+        }
         return h.copy(x = (h.x + dx.toFloat() / a.w).coerceIn(0f, 1f),
             y = (h.y + dy.toFloat() / a.h).coerceIn(0f, 1f))
     }
