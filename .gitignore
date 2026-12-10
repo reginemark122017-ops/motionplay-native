@@ -19,3 +19,4 @@ Desktop.ini
 # Build output
 dist/
 build-logs/
+.kotlin/

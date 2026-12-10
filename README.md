@@ -1,5 +1,6 @@
-# MotionPlay AI v2.0 Alpha
-Native Android prototype, separate application ID com.motionplay.alpha. CPU-first MediaPipe Pose Lite, CameraX YUV analysis, sparse patch optical flow with forward/backward checks and short frame history, native Canvas, cached glove, SoundPool pop effect, 30-second solo Balloon Pop, touch or 800ms hand dwell to start/replay, Kids Mode toggle by tapping upper right. No runtime network permission.
+# MotionPlay AI — Filipino Games Edition
+
+Native, offline motion arcade for Android. Play Pabitin Fiesta, Pukpok Palayok, Abakada Pop and Classic Balloon Pop with the front camera. Includes Filipino/English menus, a rotating local Family Challenge, local high scores and a Parent Zone. Camera frames stay on the phone.
 
 ## Build
 GitHub Actions builds on pushes to main, pull requests, and manual runs of **Build MotionPlay Native Alpha APK**. It runs unit tests, checks the signed debug APK and its embedded model, and uploads the APK with a SHA-256 checksum.
@@ -15,10 +16,12 @@ gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
 Gradle writes the APK to `app/build/outputs/apk/debug/app-debug.apk`. The model is required at build time and inference works offline. Prefer a Git checkout on Windows so ZIP extraction does not attach download metadata to project files. For a trusted downloaded archive, use its Windows **Unblock** property before extraction. Git ignores materialized Zone.Identifier sidecars and CI rejects any that enter source control.
 
-## Test
-Install APK on Huawei P30 Pro, allow camera, test without TV mirroring first. Stand in even light with whole upper body visible. Hold hand over Play or tap. Tap upper right to toggle Kids Mode. Compare the one-second Render, Analyzer, Tracked and AI rates. Tracked counts analysis frames with at least one accepted hand. Infer is the duration of the AI task call and landmark processing. Analyzer age starts at the latest analyzer callback. AI source age starts at the callback for the frame used by the latest pose result. Measuring physical camera-to-display latency requires an external reference. CPU is the only delegate in this alpha. CameraX gives preview and analysis a shared viewport. On-device, check that the mirrored cursors line up at the center and edges, then test replay, Kids Mode, sound, and backgrounding and reopening the app. Optical flow can lose fast or low-texture hands; it rejects uncertain matches rather than scoring stale points.
+## Play and retest
 
-To play with one hand, tap **Hand lock** at the top center before starting. Keep both shoulders visible and hover the hand you want to use over Play. A tap on Play chooses the visible hand nearest the button. The lock lasts for the round. If the app loses the pose, return to the same position or wait for replay to select again. The lock uses pose geometry and can be confused by overlapping people in the same position.
+1. Install the verified debug APK on the Huawei P30 Pro and allow the camera. Test the handset alone before trying the phone's supported TV mirroring.
+2. Hover on a card or tap it. Read the play-area reminder, then start each game. Reach into Pabitin prizes, make short controlled Palayok swipes and pop the matching Abakada answer. No jumping or real props are required.
+3. Test Abakada wrong answers, voice on and off, Filipino and English, picture matching in Toddler Mode, and countdown and replay. Background and resume the app halfway through a round.
+4. In Classic Balloon Pop, test both gloves, Kids Mode and the optional **Hand lock**. Enable it before Play and hover with the hand you want to lock.
+5. Compare Ultra Fast, Balanced and Quality with the Parent Zone benchmark. Full device testing instructions and status are in QA_REPORT.md and PERFORMANCE_BENCHMARK.md.
 
-## Scope and verification
-Solo only; other games, multiplayer, GPU comparison, hands-free settings and background music deferred to beta. See the changelog for build and device verification status.
+The APK and file checksum should be verified before installing. The feature edition is a test build. See DEVELOPMENT_ROADMAP.md, PRIVACY_POLICY.md and KNOWN_ISSUES.md for distribution and hardware scope.

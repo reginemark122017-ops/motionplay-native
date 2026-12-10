@@ -175,6 +175,7 @@ jobs:
 
           test -f app/src/main/AndroidManifest.xml
           test -f app/src/main/res/raw/pop.wav
+          test -f app/src/main/res/raw/fiesta_loop.wav
           test -f app/src/main/assets/pose_landmarker_lite.task
           test -f app/build.gradle.kts
 
@@ -184,6 +185,7 @@ jobs:
           from pathlib import Path
           import re
           import sys
+          import wave
 
           root = Path("app/src/main/res")
           invalid = []
@@ -203,6 +205,11 @@ jobs:
               for path in invalid:
                   print(path)
               sys.exit(1)
+
+          for wav in root.joinpath("raw").glob("*.wav"):
+              with wave.open(str(wav)) as audio:
+                  if audio.getnframes() == 0:
+                      sys.exit(f"Empty audio asset: {wav}")
 
           print("Android resource validation PASSED")
           PY
@@ -295,8 +302,15 @@ jobs:
 
           unzip -p "$APK" assets/pose_landmarker_lite.task | \
             cmp - app/src/main/assets/pose_landmarker_lite.task
+          unzip -p "$APK" res/raw/fiesta_loop.wav | cmp - app/src/main/res/raw/fiesta_loop.wav
 
           unzip -Z1 "$APK" | grep -Fx "lib/arm64-v8a/libmediapipe_tasks_vision_jni.so"
+
+          PERMISSIONS=$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$APK")
+          if grep -Eq 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)' <<< "$PERMISSIONS"; then
+            echo "The offline APK requests a network permission."
+            exit 1
+          fi
 
           echo "Checking APK signature..."
 

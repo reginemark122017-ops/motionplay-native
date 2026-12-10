@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased — MotionPlay AI v2.0 Alpha
+## Unreleased — Filipino Games Edition Phase 1
+
+- Added a native bilingual game lobby with original Canvas illustrations, hover progress and touch navigation. Added Phase 1 Pabitin Fiesta, Pukpok Palayok, and Abakada Pop, preserving Classic Balloon Pop and its optional hand lock.
+- Added a reusable Android-free round and collision engine, countdown, scoring, local records, weekly turn-taking Family Challenge, adaptive target sizes, and a low-movement Toddler picture mode.
+- Added original background music, audio controls, installed offline speech, an adult-facing privacy and benchmark area, and adult-confirmed image score sharing containing no camera footage.
+- Added bounded visual cursor prediction, inference presets, thermal resolution cap, reusable RGB conversion storage and optional diagnostics for pose visibility, approximate frame gaps and runtime health.
+- Added resource validation and APK byte verification for the bundled music. Removed network permissions inherited from dependencies and added a check against the packaged manifest. Ignored the generated Kotlin compiler cache. Documented architecture, game design, quality checks, benchmark procedure, privacy, asset provenance, and remaining phases.
+
+- Built and verified the Phase 1 debug APK locally and passed 13 unit tests. Device and TV testing remain pending.
+
+## Earlier updates — MotionPlay AI v2.0 Alpha
 
 - Reviewed the third P30 Pro recording. Added a wider optical-flow recovery search for missed or fast movements, requiring three agreeing forward/backward patches and limiting wider searches during historical replay.
 - Added an optional per-round one-hand lock selected by the hand that starts a dwell, or by the hand nearest Play when starting by touch. The lock requires a matching shoulder position and span, pauses if the match is lost, and clears for replay. The same hand now has to complete the dwell. Added regression tests for fast translation and pose lock rejection.

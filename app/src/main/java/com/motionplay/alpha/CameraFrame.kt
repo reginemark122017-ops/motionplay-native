@@ -33,9 +33,9 @@ internal class CameraFrame(private val image: ImageProxy) {
         return Gray(targetWidth, targetHeight, pixels)
     }
 
-    fun bitmap(targetWidth: Int): Bitmap {
+    fun bitmap(targetWidth: Int, scratch: IntArray): Bitmap {
         val targetHeight = height * targetWidth / width
-        val pixels = IntArray(targetWidth * targetHeight)
+        val pixels = if (scratch.size >= targetWidth * targetHeight) scratch else IntArray(targetWidth * targetHeight)
         val u = Plane(image.planes[1])
         val v = Plane(image.planes[2])
         sample(targetWidth, targetHeight) { index, x, y ->

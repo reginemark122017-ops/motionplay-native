@@ -4,10 +4,13 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.os.Bundle
+import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.*
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.*
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -47,9 +50,13 @@ class MainActivity:ComponentActivity(){
     @Volatile private var pose:PoseLandmarker?=null
     @Volatile private var anchor:Sample?=null
     @Volatile private var handLock: HandLock? = null
-    private data class AiDiagnostics(val inferenceMs: Long, val fps: Int, val completedAt: Long)
+    private data class AiDiagnostics(
+        val inferenceMs: Long, val fps: Int, val completedAt: Long, val poses: Int, val handConfidence: Int?
+    )
     @Volatile private var aiDiagnostics: AiDiagnostics? = null
     private val aiRate = EventRate()
+    private val cameraCadence = CameraCadence()
+    @Volatile private var estimatedGaps = 0
     @Volatile private var modelStatus = "Loading CPU model"
     @Volatile private var cameraStatus = ""
     @Volatile private var destroyed = false
@@ -63,6 +70,11 @@ class MainActivity:ComponentActivity(){
     private var handStamp=0L
     private lateinit var preview:PreviewView
     private lateinit var game:Arena
+    private lateinit var arcade: FiestaArcade
+    private val rgbScratch = IntArray(448 * 448)
+    @Volatile private var frameThermal = PowerManager.THERMAL_STATUS_NONE
+    private var lastThermalCheck = 0L
+    @Volatile private var inferenceWidth = 384
     private var provider:ProcessCameraProvider?=null
     private val sounds=android.media.SoundPool.Builder().setMaxStreams(2).build()
     private var pop=0
@@ -78,7 +90,15 @@ class MainActivity:ComponentActivity(){
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         immersive()
         preview=PreviewView(this).apply{ implementationMode=PreviewView.ImplementationMode.PERFORMANCE;scaleType=PreviewView.ScaleType.FILL_CENTER }
-        game=Arena()
+        game = Arena()
+        arcade = FiestaArcade(this, { volume, rate ->
+            sounds.play(pop, volume, volume, 1, 0, rate)
+        }, game::openClassic)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!game.returnToHome()) finish()
+            }
+        })
         setContentView(FrameLayout(this).apply{addView(preview);addView(game)})
         aiThread.execute{
             try{
@@ -94,7 +114,16 @@ class MainActivity:ComponentActivity(){
             }
         }
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED) preview.doOnLayout { startCamera() }
-        else requestCameraPermission.launch(Manifest.permission.CAMERA)
+        else android.app.AlertDialog.Builder(this)
+            .setTitle("MotionPlay camera / Kamera")
+            .setMessage("The camera turns your movement into game controls on this phone. Frames are never uploaded.\n\nGinagamit ang kamera para sa kontrol ng laro sa teleponong ito. Walang ina-upload na larawan.")
+            .setPositiveButton("Continue / Ituloy") { _, _ ->
+                requestCameraPermission.launch(Manifest.permission.CAMERA)
+            }
+            .setNegativeButton("Later / Mamaya") { _, _ ->
+                cameraStatus = "Camera permission required"
+            }
+            .show()
     }
     override fun onWindowFocusChanged(f:Boolean){super.onWindowFocusChanged(f);if(f)immersive()}
     private fun immersive(){window.decorView.systemUiVisibility=5894}
@@ -145,6 +174,7 @@ class MainActivity:ComponentActivity(){
 
     private fun process(img: ImageProxy) {
         val now = SystemClock.elapsedRealtime()
+        estimatedGaps = cameraCadence.observe(img.imageInfo.timestamp)
         val frame = CameraFrame(img)
         val gray = frame.gray(160)
         history.addLast(Pair(now,gray))
@@ -189,8 +219,14 @@ class MainActivity:ComponentActivity(){
         game.updateHands(hands, now, a?.stamp ?: 0L, frame.width, frame.height, a?.shoulders)
         val detector = pose ?: return
         if (!busy.compareAndSet(false, true)) return
+        if (Build.VERSION.SDK_INT >= 29 && now - lastThermalCheck >= 2_000) {
+            lastThermalCheck = now
+            frameThermal = getSystemService(PowerManager::class.java).currentThermalStatus
+        }
+        val selectedWidth = arcade.performance.resolution
+        val width = if (frameThermal >= PowerManager.THERMAL_STATUS_SEVERE) min(selectedWidth, 320) else selectedWidth
         val input = try {
-            frame.bitmap(384)
+            frame.bitmap(width, rgbScratch)
         } catch (e: Exception) {
             busy.set(false)
             throw e
@@ -219,7 +255,23 @@ class MainActivity:ComponentActivity(){
                 }
                 anchor = Sample(output, gray, now, shoulders)
                 val end = SystemClock.elapsedRealtime()
-                aiDiagnostics = AiDiagnostics(end - begin, aiRate.update(end, true), end)
+                inferenceWidth = width
+                var visibilitySum = 0f
+                var visibilityCount = 0
+                for (hand in output) {
+                    for (id in handLandmarks[hand.side]) {
+                        val visibility = detected?.getOrNull(id)?.visibility()?.orElse(-1f) ?: -1f
+                        if (visibility in 0f..1f) {
+                            visibilitySum += visibility
+                            visibilityCount++
+                        }
+                    }
+                }
+                val confidence = if (visibilityCount == 0) null
+                    else (visibilitySum * 100 / visibilityCount).roundToInt()
+                aiDiagnostics = AiDiagnostics(
+                    end - begin, aiRate.update(end, true), end, result.landmarks().size, confidence
+                )
                 modelStatus = ""
             } catch (e: Exception) {
                 modelStatus = "AI: " + e.message
@@ -230,11 +282,24 @@ class MainActivity:ComponentActivity(){
         }
     }
 
+    override fun onPause() {
+        arcade.pause()
+        game.pause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        arcade.resume()
+        game.resume()
+    }
+
     override fun onDestroy() {
         destroyed = true
         analysis?.clearAnalyzer()
         val useCases = listOfNotNull(boundPreview, analysis).toTypedArray()
         if (useCases.isNotEmpty()) provider?.unbind(*useCases)
+        arcade.close()
         sounds.release()
         // Close the detector after the final camera callback and any inference it submitted.
         cameraThread.execute {
@@ -246,6 +311,45 @@ class MainActivity:ComponentActivity(){
     }
     inner class Arena:View(this@MainActivity){
         private val paint=Paint(3)
+        private var classic = false
+        private var pausedAt = 0L
+        private var classicRecorded = false
+        private val cursorMotion = CursorMotion()
+        private val gloveRect = RectF()
+
+        fun openClassic() {
+            classic = true
+            start = 0L
+            handLock = null
+            dwell = 0L
+            dwellSide = null
+        }
+
+        fun returnToHome(): Boolean {
+            val wasClassic = classic
+            classic = false
+            handLock = null
+            previous = emptyMap()
+            if (wasClassic) arcade.home()
+            return wasClassic || arcade.back()
+        }
+
+        fun pause() { pausedAt = SystemClock.elapsedRealtime() }
+        fun resume() {
+            if (pausedAt > 0 && start > 0L) start += SystemClock.elapsedRealtime() - pausedAt
+            pausedAt = 0L
+            cursorMotion.clear()
+        }
+
+        private fun drawGloves(canvas: Canvas, points: Collection<Pair<Float, Float>>) {
+            val half = height * .06f
+            paint.alpha = 255
+            for ((x, y) in points) {
+                gloveRect.set(x - half, y - half, x + half, y + half)
+                canvas.drawBitmap(glove, null, gloveRect, paint)
+            }
+        }
+
         @Volatile private var tracking = TrackingFrame()
         private val renderRate = EventRate()
         private val analyzerRate = EventRate()
@@ -305,6 +409,7 @@ class MainActivity:ComponentActivity(){
             }
             lockMessage = ""
             score = 0
+            classicRecorded = false
             start = now
             spawn()
             previous = emptyMap()
@@ -317,13 +422,41 @@ class MainActivity:ComponentActivity(){
             val ai = aiDiagnostics
             val now=SystemClock.elapsedRealtime()
             val renderFps = renderRate.update(now, true)
-            val active=start>0 && now-start<30000
+            val active=classic && start>0 && now-start<30000
             if (!active) handLock = null
             val lock = handLock
             val pts = if (now - frame.stamp < 180 && (lock == null || lock.accepts(frame.shoulders))) {
                 frame.hands.filter { lock == null || it.side == lock.side }
                     .associate { it.side to position(it, frame) }
             } else emptyMap()
+            val rawCursors = pts.mapValues { (_, value) ->
+                Cursor(value.first / width.coerceAtLeast(1), value.second / height.coerceAtLeast(1))
+            }
+            val displayCursors = cursorMotion.update(rawCursors, frame.stamp, now)
+            val renderPoints = displayCursors.values.map { it.x * width to it.y * height }
+            val currentAi = ai?.takeIf { now - it.completedAt < 1_000 }
+            val analysisCurrent = now - frame.stamp < 1_000
+            val analyzerFps = if (analysisCurrent) frame.analyzerFps else 0
+            val trackedFps = if (analysisCurrent) frame.trackedFps else 0
+            val aiFps = currentAi?.fps ?: 0
+            val frameAge = if (frame.stamp == 0L) "--" else "${now - frame.stamp}ms"
+            val aiAge = if (frame.aiStamp == 0L) "--" else "${now - frame.aiStamp}ms"
+            val inferenceLabel = currentAi?.let { "${it.inferenceMs}ms" } ?: "--"
+            val diagnostics = "Render $renderFps | Analyzer $analyzerFps | Tracked $trackedFps | AI $aiFps | Infer $inferenceLabel"
+            val runtime = Runtime.getRuntime()
+            val heap = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
+            val details = "Hands ${pts.size} | Analyzer age $frameAge | AI source $aiAge | CPU $inferenceWidth px"
+            val confidence = currentAi?.handConfidence?.let { "$it%" } ?: "--"
+            val thermal = if (Build.VERSION.SDK_INT >= 29) frameThermal.toString() else "--"
+            val health = "Pose ${currentAi?.poses ?: 0} | Visibility $confidence | Est. gaps $estimatedGaps | Heap ${heap}MB | Thermal $thermal"
+            arcade.benchmark(now, "$diagnostics | $details | $health")
+            if (!classic) {
+                arcade.draw(c, width, height, rawCursors, frame.stamp, now)
+                drawGloves(c, renderPoints)
+                drawDiagnostics(c, diagnostics, details, health)
+                postInvalidateOnAnimation()
+                return
+            }
             if(active){
                 val x=tx*width;val y=ty*height;val r=height*.075f
                 paint.color=Color.rgb(240,70,100);c.drawOval(x-r,y-r*1.2f,x+r,y+r*1.2f,paint)
@@ -337,12 +470,17 @@ class MainActivity:ComponentActivity(){
                             hit(x, y, old, point, r + height * (if (kids) .065f else .025f))
                         }) {
                         score++
-                        sounds.play(pop, 0.6f, 0.6f, 1, 0, 1f)
+                        val volume = arcade.effectsVolume / 3f
+                        if (volume > 0) sounds.play(pop, volume, volume, 1, 0, 1f)
                         spawn()
                     }
                 }
                 label(c,"Score $score   Time ${30-(now-start)/1000}",20f,40f)
             }else{
+                if (start > 0 && !classicRecorded) {
+                    arcade.record(ArcadeGame.CLASSIC, score)
+                    classicRecorded = true
+                }
                 val bx=width*.5f;val by=height*.48f
                 paint.color=Color.argb(220,20,100,170);c.drawRoundRect(bx-150,by-48,bx+150,by+48,18f,18f,paint)
                 label(c,if(start==0L)"PLAY BALLOON POP" else "REPLAY â€¢ Score $score",bx-135,by+8,23f)
@@ -373,21 +511,31 @@ class MainActivity:ComponentActivity(){
                 else -> "Hand lock: OFF"
             }
             label(c, lockLabel, width * .42f, 40f, 22f)
-            for(p in pts.values){val s=height*.12f;c.drawBitmap(glove,null,RectF(p.first-s/2,p.second-s/2,p.first+s/2,p.second+s/2),paint)}
-            previous=pts
-            paint.color=Color.argb(180,0,0,0);c.drawRect(0f,height-65f,width.toFloat(),height.toFloat(),paint)
-            val analysisCurrent = now - frame.stamp < 1_000
-            val currentAi = ai?.takeIf { now - it.completedAt < 1_000 }
-            val inferenceLabel = currentAi?.let { "${it.inferenceMs}ms" } ?: "--"
-            label(c,"FPS  Render $renderFps | Analyzer ${if (analysisCurrent) frame.analyzerFps else 0} | Tracked ${if (analysisCurrent) frame.trackedFps else 0} | AI ${currentAi?.fps ?: 0} | Infer $inferenceLabel",12f,height-38f,19f)
-            val status = cameraStatus.ifEmpty { modelStatus }
-            val frameAge = if (frame.stamp == 0L) "--" else "${now - frame.stamp}ms"
-            val aiAge = if (frame.aiStamp == 0L) "--" else "${now - frame.aiStamp}ms"
-            label(c,"Hands ${pts.size} | Analyzer age $frameAge | AI source age $aiAge | CPU $status",12f,height-12f,18f)
+            drawGloves(c, renderPoints)
+            previous = pts
+            label(c, "Home", width * .87f, 40f, 22f)
+            drawDiagnostics(c, diagnostics, details, health)
             postInvalidateOnAnimation()
+        }
+
+        private fun drawDiagnostics(c: Canvas, rates: String, details: String, health: String) {
+            val status = cameraStatus.ifEmpty { modelStatus }
+            if (!arcade.diagnostics && status.isEmpty()) return
+            paint.color = Color.argb(190, 0, 0, 0)
+            c.drawRect(0f, height - 72f, width.toFloat(), height.toFloat(), paint)
+            if (arcade.diagnostics) {
+                label(c, rates, 12f, height - 50f, 18f)
+                label(c, details, 12f, height - 29f, 17f)
+                label(c, "$health $status", 12f, height - 9f, 17f)
+            } else label(c, status, 12f, height - 12f, 18f)
         }
         override fun onTouchEvent(e:android.view.MotionEvent):Boolean{
             if(e.action==android.view.MotionEvent.ACTION_UP){
+                if (!classic) {
+                    arcade.touch(e.x, e.y, width, height, SystemClock.elapsedRealtime())
+                    return true
+                }
+                if (e.x > width * .84f && e.y < 62f) return returnToHome()
                 if(e.x>width*.8f && e.y<height*.25f)kids=!kids
                 else if ((start == 0L || SystemClock.elapsedRealtime() - start >= 30_000) &&
                     e.x > width * .4f && e.x < width * .65f && e.y < 64f) {
