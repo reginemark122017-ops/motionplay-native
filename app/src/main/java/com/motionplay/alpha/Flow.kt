@@ -1,0 +1,43 @@
+package com.motionplay.alpha
+import kotlin.math.*
+
+data class Hand(val x: Float, val y: Float, val valid: Boolean = true)
+data class Gray(val w: Int, val h: Int, val pixels: ByteArray) {
+    fun at(x: Int,y: Int) = pixels[y*w+x].toInt() and 255
+}
+// Sparse local patch optical flow: zero-mean SAD, texture and reverse consistency checks.
+object Flow {
+    private fun match(a: Gray,b: Gray,x:Int,y:Int): Pair<Int,Int>? {
+        val r=4; val s=10
+        if(x<s+r || y<s+r || x>=a.w-s-r || y>=a.h-s-r) return null
+        var sum=0; var sq=0
+        for(j in -r..r) for(i in -r..r){ val v=a.at(x+i,y+j); sum+=v; sq+=v*v }
+        val n=81
+        if(sq.toFloat()/n-(sum.toFloat()/n).pow(2)<35) return null
+        var best=Float.MAX_VALUE; var bx=0; var by=0
+        for(dy in -s..s) for(dx in -s..s){
+            var delta=0
+            for(j in -r..r step 2) for(i in -r..r step 2) delta+=b.at(x+i+dx,y+j+dy)-a.at(x+i,y+j)
+            val mean=delta/25f
+            var cost=0f
+            for(j in -r..r step 2) for(i in -r..r step 2) cost+=abs(b.at(x+i+dx,y+j+dy)-a.at(x+i,y+j)-mean)
+            cost+=0.15f*(abs(dx)+abs(dy))
+            if(cost<best){best=cost;bx=dx;by=dy}
+        }
+        return if(best/25>20 || abs(bx)==s || abs(by)==s) null else Pair(bx,by)
+    }
+    fun move(a:Gray,b:Gray,h:Hand):Hand? {
+        if(a.w!=b.w || a.h!=b.h) return null
+        val x=(h.x*a.w).roundToInt(); val y=(h.y*a.h).roundToInt()
+        val moves=mutableListOf<Pair<Int,Int>>()
+        for(oy in listOf(-4,0,4)) for(ox in listOf(-4,0,4)){
+            val p=match(a,b,x+ox,y+oy)?:continue
+            val q=match(b,a,x+ox+p.first,y+oy+p.second)?:continue
+            if(abs(p.first+q.first)+abs(p.second+q.second)<=3) moves.add(p)
+        }
+        if(moves.size<3)return null
+        val dx=moves.map{it.first}.sorted()[moves.size/2]
+        val dy=moves.map{it.second}.sorted()[moves.size/2]
+        return Hand((h.x+dx.toFloat()/a.w).coerceIn(0f,1f),(h.y+dy.toFloat()/a.h).coerceIn(0f,1f))
+    }
+}
