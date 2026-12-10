@@ -199,7 +199,9 @@ class MainActivity:ComponentActivity(){
                             it.visibility().orElse(1f) > 0.35f && it.x().isFinite() && it.y().isFinite()
                         }?.let { Hand(it.x(), it.y(), side) }
                     }
-                    palmCenter(points[0], points[1], points[2], points[3])
+                    palmCenter(points[0], points[1], points[2], points[3])?.takeIf {
+                        it.x in 0f..1f && it.y in 0f..1f
+                    }
                 }
                 anchor = Sample(output, gray, now)
                 val end = SystemClock.elapsedRealtime()
@@ -318,7 +320,7 @@ class MainActivity:ComponentActivity(){
             val status = cameraStatus.ifEmpty { modelStatus }
             val frameAge = if (frame.stamp == 0L) "--" else "${now - frame.stamp}ms"
             val aiAge = if (frame.aiStamp == 0L) "--" else "${now - frame.aiStamp}ms"
-            label(c,"Analyzer age $frameAge | AI source age $aiAge | CPU $status",12f,height-12f,18f)
+            label(c,"Hands ${pts.size} | Analyzer age $frameAge | AI source age $aiAge | CPU $status",12f,height-12f,18f)
             postInvalidateOnAnimation()
         }
         override fun onTouchEvent(e:android.view.MotionEvent):Boolean{

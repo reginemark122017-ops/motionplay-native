@@ -42,4 +42,21 @@ class FlowTest {
         val frame = Gray(80, 80, ByteArray(80 * 80))
         assertNull(Flow.move(frame, frame, Hand(.5f, .5f)))
     }
+
+    @Test
+    fun tracksWhenTheHandMovesIntoTheEdgeSearchMargin() {
+        val size = 80
+        val source = Random(11).nextBytes(size * size)
+        val shifted = ByteArray(source.size)
+        for (y in 0 until size) {
+            for (x in 3 until size) {
+                shifted[y * size + x - 3] = source[y * size + x]
+            }
+        }
+        val start = Hand(9f / size, .5f, 1)
+        val result = checkNotNull(Flow.move(Gray(size, size, source), Gray(size, size, shifted), start))
+        assertEquals(6f / size, result.x, .001f)
+        assertEquals(start.y, result.y, .001f)
+        assertEquals(start.side, result.side)
+    }
 }

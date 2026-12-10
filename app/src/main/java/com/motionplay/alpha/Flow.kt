@@ -25,7 +25,12 @@ data class Gray(val w: Int, val h: Int, val pixels: ByteArray) {
 object Flow {
     private fun match(a: Gray,b: Gray,x:Int,y:Int): Pair<Int,Int>? {
         val r=4; val s=10
-        if(x<s+r || y<s+r || x>=a.w-s-r || y>=a.h-s-r) return null
+        if (x < r || y < r || x >= a.w - r || y >= a.h - r) return null
+        // Keep the reference patch intact and clip candidate centers at the image edges.
+        val minDx = max(-s, r - x)
+        val maxDx = min(s, b.w - 1 - r - x)
+        val minDy = max(-s, r - y)
+        val maxDy = min(s, b.h - 1 - r - y)
         var sum=0; var sq=0
         for(j in -r..r) for(i in -r..r){ val v=a.at(x+i,y+j); sum+=v; sq+=v*v }
         val n=81
@@ -36,8 +41,10 @@ object Flow {
         for (j in -r..r step 2) for (i in -r..r step 2) {
             reference[sample++] = a.at(x + i, y + j)
         }
-        var best=Float.MAX_VALUE; var bx=0; var by=0
-        for(dy in -s..s) for(dx in -s..s){
+        var best = Int.MAX_VALUE
+        var bx = 0
+        var by = 0
+        for (dy in minDy..maxDy) for (dx in minDx..maxDx) {
             var delta=0
             sample = 0
             for (j in -r..r step 2) for (i in -r..r step 2) {
@@ -45,13 +52,13 @@ object Flow {
                 differences[sample++] = difference
                 delta += difference
             }
-            val mean=delta/25f
-            var cost=0f
-            for (difference in differences) cost += abs(difference - mean)
-            cost+=0.15f*(abs(dx)+abs(dy))
+            // Scale zero-mean SAD and the displacement penalty by 100 to avoid fractions.
+            var cost = 0
+            for (difference in differences) cost += abs(25 * difference - delta)
+            cost = cost * 4 + 15 * (abs(dx) + abs(dy))
             if(cost<best){best=cost;bx=dx;by=dy}
         }
-        return if(best/25>20 || abs(bx)==s || abs(by)==s) null else Pair(bx,by)
+        return if (best > 20 * reference.size * 100 || abs(bx) == s || abs(by) == s) null else Pair(bx, by)
     }
     fun move(a:Gray,b:Gray,h:Hand):Hand? {
         if(a.w!=b.w || a.h!=b.h) return null

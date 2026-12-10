@@ -2,6 +2,9 @@
 
 ## Unreleased — MotionPlay AI v2.0 Alpha
 
+- Compared the follow-up P30 Pro recording and addressed a tracking dead zone near the frame edges. Optical flow now clips its search to valid candidate centers, retains forward/backward consistency checks, and computes the same matching cost with integer arithmetic.
+- Ignore off-screen pose anchors and show the current number of visible hands separately from the rolling Tracked FPS. Added regression coverage for movement into the edge search margin.
+
 - Reviewed the Huawei P30 Pro screen recording and adjusted the pose-derived glove anchor toward the palm. Delayed AI replay can retain a live hand track when it passes forward/backward flow validation and remains near the fresh landmark.
 - Replaced per-frame FPS estimates with one-second counts for rendering, analysis, visible tracking output and successful AI results. Renamed both age readings to identify their source and clear stale rate and inference readings. Added tests for palm placement, intermittent tracking and stalled rates.
 - Compiled the pure Kotlin tracking and diagnostics code with Kotlin 2.1.21 and passed all five JUnit tests. The revised Android APK and on-device behavior await verification.
