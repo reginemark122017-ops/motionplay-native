@@ -1,7 +1,7 @@
 package com.motionplay.alpha
 import kotlin.math.*
 
-data class Hand(val x: Float, val y: Float, val valid: Boolean = true)
+data class Hand(val x: Float, val y: Float, val side: Int = 0)
 data class Gray(val w: Int, val h: Int, val pixels: ByteArray) {
     fun at(x: Int,y: Int) = pixels[y*w+x].toInt() and 255
 }
@@ -14,13 +14,24 @@ object Flow {
         for(j in -r..r) for(i in -r..r){ val v=a.at(x+i,y+j); sum+=v; sq+=v*v }
         val n=81
         if(sq.toFloat()/n-(sum.toFloat()/n).pow(2)<35) return null
+        val reference = IntArray(25)
+        val differences = IntArray(25)
+        var sample = 0
+        for (j in -r..r step 2) for (i in -r..r step 2) {
+            reference[sample++] = a.at(x + i, y + j)
+        }
         var best=Float.MAX_VALUE; var bx=0; var by=0
         for(dy in -s..s) for(dx in -s..s){
             var delta=0
-            for(j in -r..r step 2) for(i in -r..r step 2) delta+=b.at(x+i+dx,y+j+dy)-a.at(x+i,y+j)
+            sample = 0
+            for (j in -r..r step 2) for (i in -r..r step 2) {
+                val difference = b.at(x + i + dx, y + j + dy) - reference[sample]
+                differences[sample++] = difference
+                delta += difference
+            }
             val mean=delta/25f
             var cost=0f
-            for(j in -r..r step 2) for(i in -r..r step 2) cost+=abs(b.at(x+i+dx,y+j+dy)-a.at(x+i,y+j)-mean)
+            for (difference in differences) cost += abs(difference - mean)
             cost+=0.15f*(abs(dx)+abs(dy))
             if(cost<best){best=cost;bx=dx;by=dy}
         }
@@ -38,6 +49,7 @@ object Flow {
         if(moves.size<3)return null
         val dx=moves.map{it.first}.sorted()[moves.size/2]
         val dy=moves.map{it.second}.sorted()[moves.size/2]
-        return Hand((h.x+dx.toFloat()/a.w).coerceIn(0f,1f),(h.y+dy.toFloat()/a.h).coerceIn(0f,1f))
+        return h.copy(x = (h.x + dx.toFloat() / a.w).coerceIn(0f, 1f),
+            y = (h.y + dy.toFloat() / a.h).coerceIn(0f, 1f))
     }
 }

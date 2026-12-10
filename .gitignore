@@ -7,7 +7,7 @@ app/src/main/assets/*.task
 
 # Windows metadata
 *:Zone.Identifier*
-*.Zone.Identifier
+*.Zone.Identifier*
 Thumbs.db
 Desktop.ini
 
