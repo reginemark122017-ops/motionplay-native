@@ -1,81 +1,377 @@
+
 name: Build MotionPlay Native Alpha APK
+
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+
 permissions:
   contents: read
+
 jobs:
   build:
+    name: Build Native Android APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
+
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false"
+      ANDROID_SDK_VERSION: "35"
+      ANDROID_BUILD_TOOLS: "35.0.0"
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+
+      # 1. Checkout source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Remove Windows metadata files
+      - name: Remove Windows metadata
+        shell: bash
+        run: |
+          echo "Removing Windows Zone.Identifier files..."
+
+          find . -type f \
+            -name '*:Zone.Identifier*' \
+            -print -delete
+
+          find . -type f \
+            -name '*.Zone.Identifier' \
+            -print -delete
+
+          echo "Checking original audio resource..."
+
+          test -f app/src/main/res/raw/pop.wav
+
+          echo "Resource cleanup completed."
+
+      # 3. Setup Java
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-          cache-read-only: false
-      - name: Check Android SDK
+
+      # 4. Use preinstalled Android SDK
+      - name: Configure Android SDK
         shell: bash
         run: |
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          set -e
+
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+          echo "Android SDK: $SDK"
+
+          test -d "$SDK"
+
+          printf 'sdk.dir=%s\n' "$SDK" > local.properties
+
+      # 5. Install only required SDK packages
+      - name: Verify Android SDK packages
+        shell: bash
+        run: |
+          set -e
+
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
           test -x "$SDKMANAGER"
-          if [[ ! -f "$SDK/platforms/android-35/android.jar" || ! -x "$SDK/build-tools/35.0.0/apksigner" ]]; then
-            "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
+
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || \
+             [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+
+            echo "Installing required Android SDK packages..."
+
+            set +o pipefail
+            yes | "$SDKMANAGER" --licenses > /dev/null
+            set -o pipefail
+
+            "$SDKMANAGER" \
+              "platforms;android-35" \
+              "build-tools;35.0.0" \
+              "platform-tools"
+
+          else
+            echo "Required SDK packages already installed."
           fi
-          test -f "$SDK/platforms/android-35/android.jar"
-          test -x "$SDK/build-tools/35.0.0/apksigner"
+
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+
+          echo "Android SDK verification completed."
+
+      # 6. Setup Gradle with caching
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: false
+
+      # 7. Display environment
+      - name: Verify build environment
+        shell: bash
+        run: |
+          java -version
           gradle --version
-      - name: Download offline MediaPipe model
+
+          echo "ANDROID_HOME=$ANDROID_HOME"
+
+          echo "Installed platforms:"
+          ls -la "$ANDROID_HOME/platforms"
+
+          echo "Installed build tools:"
+          ls -la "$ANDROID_HOME/build-tools"
+
+      # 8. Cache MediaPipe model
+      - name: Cache MediaPipe Pose Lite
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/pose_landmarker_lite.task
+          key: mediapipe-pose-landmarker-lite-float16-v1
+
+      # 9. Download offline MediaPipe model
+      - name: Download MediaPipe Pose Lite
         shell: bash
         run: |
+          set -e
+
           mkdir -p app/src/main/assets
-          curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 180 \
-            -o app/src/main/assets/pose_landmarker_lite.task \
-            https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
-          test "$(wc -c < app/src/main/assets/pose_landmarker_lite.task)" -gt 1000000
-      - name: Build APK with network retries
+
+          MODEL="app/src/main/assets/pose_landmarker_lite.task"
+
+          URL="https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+
+          if [ ! -f "$MODEL" ] || \
+             [ "$(wc -c < "$MODEL")" -lt 1000000 ]; then
+
+            echo "Downloading MediaPipe model..."
+
+            curl \
+              --fail \
+              --location \
+              --retry 5 \
+              --retry-delay 5 \
+              --retry-all-errors \
+              --connect-timeout 30 \
+              --max-time 300 \
+              "$URL" \
+              --output "$MODEL.tmp"
+
+            mv "$MODEL.tmp" "$MODEL"
+
+          else
+            echo "Using cached MediaPipe model."
+          fi
+
+          test -f "$MODEL"
+          test "$(wc -c < "$MODEL")" -gt 1000000
+
+          ls -lh "$MODEL"
+          sha256sum "$MODEL"
+
+      # 10. Final resource validation
+      - name: Validate Android resources
         shell: bash
         run: |
+          set -e
+
+          find app/src -type f \
+            -name '*:Zone.Identifier*' \
+            -print -delete
+
+          test -f app/src/main/AndroidManifest.xml
+          test -f app/src/main/res/raw/pop.wav
+          test -f app/src/main/assets/pose_landmarker_lite.task
+          test -f app/build.gradle.kts
+
+          echo "Checking Android resources..."
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          root = Path("app/src/main/res")
+          invalid = []
+
+          for path in root.rglob("*"):
+              if path.is_file():
+                  name = path.name
+
+                  if not re.fullmatch(
+                      r"[a-z0-9_]+(?:\.9)?\.[a-z0-9_]+",
+                      name
+                  ):
+                      invalid.append(str(path))
+
+          if invalid:
+              print("Invalid Android resource files:")
+              for path in invalid:
+                  print(path)
+              sys.exit(1)
+
+          print("Android resource validation PASSED")
+          PY
+
+      # 11. Compile with network retries
+      - name: Build debug APK
+        shell: bash
+        run: |
+          set -e
           set -o pipefail
-          for attempt in 1 2 3 4; do
-            if gradle --no-daemon --max-workers=2 :app:assembleDebug --stacktrace 2>&1 | tee gradle-build.log; then
+
+          mkdir -p build-logs
+
+          MAX_ATTEMPTS=4
+
+          for ATTEMPT in $(seq 1 "$MAX_ATTEMPTS"); do
+
+            LOG="build-logs/attempt-$ATTEMPT.log"
+
+            echo "Build attempt $ATTEMPT of $MAX_ATTEMPTS"
+
+            if gradle \
+              --no-daemon \
+              --stacktrace \
+              --console=plain \
+              assembleDebug 2>&1 | tee "$LOG"; then
+
+              echo "APK compilation successful."
               exit 0
+
             fi
-            if [[ "$attempt" == 4 ]] || ! grep -Eqi '429|Too Many Requests|503|502|Read timed out|Connection reset' gradle-build.log; then
+
+            if [ "$ATTEMPT" -eq "$MAX_ATTEMPTS" ]; then
+              echo "Maximum build attempts reached."
               exit 1
             fi
-            sleep "$((attempt * 90))"
+
+            if grep -Eiq \
+              '429|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|Too Many Requests|Read timed out|Connection reset|Connection timed out|Temporary failure in name resolution' \
+              "$LOG"; then
+
+              WAIT=$((ATTEMPT * 30))
+
+              echo "Temporary network error detected."
+              echo "Retrying in $WAIT seconds..."
+
+              sleep "$WAIT"
+
+            else
+
+              echo "Non-network build error detected."
+              echo "Stopping retries. Check the build log."
+
+              exit 1
+
+            fi
+
           done
-      - name: Verify APK and model
+
+      # 12. Prepare APK
+      - name: Prepare APK artifact
         shell: bash
         run: |
+          set -e
+
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/MotionPlay-v2.0-alpha.apk
-          unzip -tq dist/MotionPlay-v2.0-alpha.apk
-          unzip -Z1 dist/MotionPlay-v2.0-alpha.apk > apk-contents.txt
-          grep -Fx 'assets/pose_landmarker_lite.task' apk-contents.txt
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/MotionPlay-v2.0-alpha.apk
+
+          SOURCE="app/build/outputs/apk/debug/app-debug.apk"
+          TARGET="dist/MotionPlay-v2.0-alpha.apk"
+
+          test -f "$SOURCE"
+
+          cp "$SOURCE" "$TARGET"
+
+          echo "APK generated:"
+          ls -lh "$TARGET"
+
+      # 13. Verify APK integrity
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -e
+
+          APK="dist/MotionPlay-v2.0-alpha.apk"
+
+          echo "Checking ZIP integrity..."
+          unzip -t "$APK"
+
+          echo "Checking offline MediaPipe model..."
+
+          unzip -Z1 "$APK" > apk-contents.txt
+
+          grep -Fx \
+            "assets/pose_landmarker_lite.task" \
+            apk-contents.txt
+
+          echo "Checking APK signature..."
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            verify \
+            --verbose \
+            --print-certs \
+            "$APK"
+
+          echo "APK verification PASSED"
+
+      # 14. Generate checksum
+      - name: Generate SHA256 checksum
+        shell: bash
+        run: |
           cd dist
-          sha256sum *.apk > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+
+          sha256sum MotionPlay-v2.0-alpha.apk \
+            > SHA256SUMS.txt
+
+          cat SHA256SUMS.txt
+
+          sha256sum -c SHA256SUMS.txt
+
+      # 15. Upload final APK
+      - name: Upload MotionPlay APK
+        uses: actions/upload-artifact@v4
         with:
           name: MotionPlay-v2.0-alpha-APK
           path: dist/
           if-no-files-found: error
-      - name: Upload failure logs
+          retention-days: 30
+
+      # 16. Upload logs if compilation fails
+      - name: Upload build error logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: MotionPlay-build-error-logs
           path: |
-            gradle-build.log
-            apk-contents.txt
+            build-logs/
+            app/build/reports/
+            build/reports/
           if-no-files-found: ignore
+          retention-days: 7
+
+      # 17. Build summary
+      - name: Generate build summary
+        if: success()
+        shell: bash
+        run: |
+          echo "## MotionPlay AI v2.0 Alpha" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "APK build successful." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Native Kotlin Android" >> "$GITHUB_STEP_SUMMARY"
+          echo "- CameraX" >> "$GITHUB_STEP_SUMMARY"
+          echo "- MediaPipe Pose Lite" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Offline model included" >> "$GITHUB_STEP_SUMMARY"
+          echo "- APK signature verified" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA256 checksum verified" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download MotionPlay-v2.0-alpha-APK from Artifacts." >> "$GITHUB_STEP_SUMMARY"

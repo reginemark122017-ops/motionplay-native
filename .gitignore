@@ -1,6 +1,21 @@
 .gradle/
 **/build/
 local.properties
+
+# Android model downloaded by GitHub Actions
 app/src/main/assets/*.task
 
-echo '*:Zone.Identifier' >> .gitignore*:Zone.Identifier
+# Windows metadata
+*:Zone.Identifier*
+*.Zone.Identifier
+Thumbs.db
+Desktop.ini
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Build output
+dist/
+build-logs/
