@@ -1,39 +1,81 @@
-name: Build native alpha APK
+name: Build MotionPlay Native Alpha APK
 on:
   workflow_dispatch:
   push:
     branches: [main]
+permissions:
+  contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Install SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Fetch offline model
+          cache-read-only: false
+      - name: Check Android SDK
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          if [[ ! -f "$SDK/platforms/android-35/android.jar" || ! -x "$SDK/build-tools/35.0.0/apksigner" ]]; then
+            "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          test -f "$SDK/platforms/android-35/android.jar"
+          test -x "$SDK/build-tools/35.0.0/apksigner"
+          gradle --version
+      - name: Download offline MediaPipe model
+        shell: bash
         run: |
           mkdir -p app/src/main/assets
-          curl --fail --location --retry 5 --output app/src/main/assets/pose_landmarker_lite.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
+          curl --fail --location --retry 5 --retry-all-errors --connect-timeout 30 --max-time 180 \
+            -o app/src/main/assets/pose_landmarker_lite.task \
+            https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task
           test "$(wc -c < app/src/main/assets/pose_landmarker_lite.task)" -gt 1000000
-      - name: Compile
-        run: gradle --no-daemon assembleDebug
-      - name: Verify APK
+      - name: Build APK with network retries
+        shell: bash
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3 4; do
+            if gradle --no-daemon --max-workers=2 :app:assembleDebug --stacktrace 2>&1 | tee gradle-build.log; then
+              exit 0
+            fi
+            if [[ "$attempt" == 4 ]] || ! grep -Eqi '429|Too Many Requests|503|502|Read timed out|Connection reset' gradle-build.log; then
+              exit 1
+            fi
+            sleep "$((attempt * 90))"
+          done
+      - name: Verify APK and model
+        shell: bash
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/MotionPlay-v2.0-alpha.apk
-          unzip -t dist/MotionPlay-v2.0-alpha.apk
-          unzip -l dist/MotionPlay-v2.0-alpha.apk | grep 'assets/pose_landmarker_lite.task'
+          unzip -tq dist/MotionPlay-v2.0-alpha.apk
+          unzip -Z1 dist/MotionPlay-v2.0-alpha.apk > apk-contents.txt
+          grep -Fx 'assets/pose_landmarker_lite.task' apk-contents.txt
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/MotionPlay-v2.0-alpha.apk
-          cd dist && sha256sum *.apk > SHA256SUMS.txt
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: MotionPlay-v2.0-alpha-APK
           path: dist/
+          if-no-files-found: error
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MotionPlay-build-error-logs
+          path: |
+            gradle-build.log
+            apk-contents.txt
+          if-no-files-found: ignore
