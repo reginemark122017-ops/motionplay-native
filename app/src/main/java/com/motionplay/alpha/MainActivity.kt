@@ -253,6 +253,10 @@ class MainActivity:ComponentActivity(){
                 var visibilitySum = 0f
                 var visibilityCount = 0
                 val candidates = result.landmarks().map { detected ->
+                    fun evidence(id: Int, side: Int): PalmEvidence? = detected.getOrNull(id)?.let {
+                        PalmEvidence(Hand(it.x(), it.y(), side), it.visibility().orElse(0f),
+                            it.presence().orElse(-1f).takeIf { value -> value >= 0f })
+                    }
                     fun point(id: Int, side: Int): Hand? = detected.getOrNull(id)?.takeIf {
                         it.visibility().orElse(1f) > 0.35f && it.x().isFinite() && it.y().isFinite()
                     }?.let { Hand(it.x(), it.y(), side) }
@@ -262,10 +266,7 @@ class MainActivity:ComponentActivity(){
                         Shoulders.from(left, right, frame.width.toFloat() / frame.height)
                     } else null
                     val palms = handLandmarks.mapIndexedNotNull { side, ids ->
-                        val points = ids.map { id -> point(id, side) }
-                        palmCenter(points[0], points[1], points[2], points[3])?.takeIf {
-                            it.x in 0f..1f && it.y in 0f..1f
-                        }
+                        confirmedPalm(ids.map { evidence(it, side) }, evidence(11 + side, side), evidence(13 + side, side))
                     }
                     for (hand in palms) for (id in handLandmarks[hand.side]) {
                         val visibility = detected.getOrNull(id)?.visibility()?.orElse(-1f) ?: -1f

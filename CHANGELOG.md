@@ -2,6 +2,8 @@
 
 ## Unreleased — Filipino Games Edition Phase 1
 
+- Filtered ghost gloves from low-confidence pose landmarks. A hand now needs two reliable on-screen hand landmarks and a reliable shoulder or elbow on the same side before optical flow can follow it.
+
 - Added side-by-side VS and Team to Pabitin Fiesta. Both use the same camera and Pose Lite model. VS tracks individual lane scores and Team adds a shared score and a paired-catch bonus. Stand on opposite sides with one hand each visible to start the countdown.
 
 - Tightened the Phase 1 retest fixes. Prize contact rearms when the glove clears the scored target and a margin. Menu activation survives brief tracking gaps without rearming. Per-hand optical flow can recover from the last confirmed patch within 95 ms, and never draws or scores an unvalidated sample.
