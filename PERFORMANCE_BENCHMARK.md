@@ -2,7 +2,7 @@
 
 ## Huawei P30 Pro baseline
 
-The preceding build's screen recording showed render rates around 58–61 FPS and 25 analyzed frames per second in the sampled HUD frames. That recording predates this edition and was not a controlled benchmark. No P30 Pro performance figures are available for Phase 1 yet.
+The preceding build's screen recording showed render rates around 58–61 FPS and 25 analyzed frames per second in the sampled HUD frames. That recording predates this edition and was not a controlled benchmark. A 3:13 Phase 1 P30 Pro recording sampled across all four games showed 55–61 render FPS, 24–25 analyzer FPS and 8–12 AI FPS at the 384 px preset. Sampled inference was 49–90 ms, analyzer callback age 4–51 ms, and AI source age 86–249 ms. The HUD reported thermal status 0 throughout the sampled frames. These are sampled app metrics from before the review fixes, not camera-to-display latency.
 
 ## Collect a run
 

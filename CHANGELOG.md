@@ -2,6 +2,10 @@
 
 ## Unreleased — Filipino Games Edition Phase 1
 
+- Reviewed the Phase 1 P30 Pro recording. Menu dwell now tracks the visible glove, tolerates small movement around a control, and requires leaving a control between activations. Results ignore buttons already beneath the gloves.
+- Held hands cannot repeatedly collect respawned Pabitin or Abakada targets. An incorrect Abakada answer resets the combo without removing points. Palayok tries a short window of consecutive valid samples for controlled swipes.
+- Added a bounded, validated optical-flow retry when a short AI replay loses a hand. Reuse the selected offline speech voice for lesson prompts to avoid querying the speech engine on each answer.
+
 - Added a native bilingual game lobby with original Canvas illustrations, hover progress and touch navigation. Added Phase 1 Pabitin Fiesta, Pukpok Palayok, and Abakada Pop, preserving Classic Balloon Pop and its optional hand lock.
 - Added a reusable Android-free round and collision engine, countdown, scoring, local records, weekly turn-taking Family Challenge, adaptive target sizes, and a low-movement Toddler picture mode.
 - Added original background music, audio controls, installed offline speech, an adult-facing privacy and benchmark area, and adult-confirmed image score sharing containing no camera footage.

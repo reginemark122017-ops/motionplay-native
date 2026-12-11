@@ -8,6 +8,47 @@ import org.junit.Test
 
 class ArcadeRoundTest {
     @Test
+    fun stationaryHandCannotCollectRespawnedPabitinPrize() {
+        val round = ArcadeRound(ArcadeGame.PABITIN, Difficulty.TODDLER, Lesson.PICTURES, false)
+        round.advance(500)
+        val prize = round.targets.first()
+        val held = Cursor(prize.x, prize.y + round.frameY)
+        assertEquals(RoundEvent.HIT, round.attempt(held, null, 2f))
+        round.advance(5_000)
+        val replacement = round.targets.first()
+        val contact = Cursor(replacement.x, replacement.y + round.frameY)
+        assertEquals(RoundEvent.NONE, round.attempt(contact, null, 2f))
+        assertEquals(RoundEvent.NONE, round.attempt(Cursor(.5f, .9f), null, 2f))
+        assertEquals(RoundEvent.HIT, round.attempt(contact, null, 2f))
+    }
+
+    @Test
+    fun dwellRequiresReleaseAndSuppressesButtonsUnderTheHandAtArrival() {
+        val dwell = MenuDwell()
+        val hovering = mapOf(0 to "lesson")
+        dwell.requireExit(hovering)
+        assertEquals(null, dwell.update(hovering, 900, 800))
+        dwell.update(emptyMap(), 950, 800)
+        dwell.update(hovering, 1_000, 800)
+        assertEquals("lesson", dwell.update(hovering, 1_800, 800))
+        assertEquals(null, dwell.update(hovering, 3_000, 800))
+        assertEquals(null, dwell.update(mapOf(1 to "lesson"), 4_000, 800))
+    }
+
+    @Test
+    fun swipeHistoryExtendsThroughAcceptedSamplesButNeverAcrossAMissingHand() {
+        val history = SwipeHistory()
+        val first = Cursor(.2f, .5f)
+        val second = Cursor(.21f, .5f)
+        history.record(100, mapOf(0 to first))
+        history.record(140, mapOf(0 to second))
+        assertEquals(first, history.origin(0, 180, extended = true))
+        assertEquals(second, history.origin(0, 180, extended = false))
+        history.record(180, emptyMap())
+        assertEquals(null, history.origin(0, 220, extended = true))
+    }
+
+    @Test
     fun pabitinKeepsRemainingPrizesAndRewardsACombo() {
         val round = ArcadeRound(ArcadeGame.PABITIN, Difficulty.TODDLER, Lesson.PICTURES, true, Random(10))
         repeat(3) { index ->

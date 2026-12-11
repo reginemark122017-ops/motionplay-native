@@ -207,7 +207,13 @@ class MainActivity:ComponentActivity(){
                         hypot(current.x - seed.x, current.y - seed.y) < .3f
                     }
                 } else emptyList()
-                corrected + recovered
+                // A short direct match can bridge a blurred intermediate frame without guessing position.
+                val reacquired = if (now - a.stamp <= 170) {
+                    seeds.filter { seed ->
+                        corrected.none { it.side == seed.side } && recovered.none { it.side == seed.side }
+                    }.mapNotNull { Flow.move(a.frame, gray, it) }
+                } else emptyList()
+                corrected + recovered + reacquired
             }else emptyList()
             usedAnchor = a.stamp
         }else if(previousFrame!=null && now-handStamp<350 && a!=null && now-a.stamp<650){
@@ -451,7 +457,7 @@ class MainActivity:ComponentActivity(){
             val health = "Pose ${currentAi?.poses ?: 0} | Visibility $confidence | Est. gaps $estimatedGaps | Heap ${heap}MB | Thermal $thermal"
             arcade.benchmark(now, "$diagnostics | $details | $health")
             if (!classic) {
-                arcade.draw(c, width, height, rawCursors, frame.stamp, now)
+                arcade.draw(c, width, height, rawCursors, displayCursors, frame.stamp, now)
                 drawGloves(c, renderPoints)
                 drawDiagnostics(c, diagnostics, details, health)
                 postInvalidateOnAnimation()

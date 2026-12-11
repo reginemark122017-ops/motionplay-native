@@ -11,7 +11,12 @@ import kotlin.math.sin
 
 internal enum class Shelf { HOME, DETAILS, COUNTDOWN, ROUND, RESULTS, FAMILY, SCORES, SETTINGS, HELP, PARENT_GATE, PARENT }
 internal data class ArcadeButton(val id: String, val text: String, val bounds: RectF) {
-    fun contains(cursor: Cursor) = bounds.contains(cursor.x * 1000, cursor.y * 480)
+    fun contains(cursor: Cursor, margin: Float = 0f): Boolean {
+        val x = cursor.x * 1000
+        val y = cursor.y * 480
+        return x >= bounds.left - margin && x < bounds.right + margin &&
+            y >= bounds.top - margin && y < bounds.bottom + margin
+    }
 }
 
 internal class FiestaCanvas {

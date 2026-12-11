@@ -41,13 +41,12 @@ internal class FiestaArcade(
         get() = ArcadeGame.entries[LocalDate.now().get(WeekFields.ISO.weekOfWeekBasedYear()) % 3]
     private val familyScores = mutableListOf<Int>()
     private var buttons = emptyList<ArcadeButton>()
-    private var hovered: Pair<String, Int>? = null
-    private var hoverSince = 0L
+    private val dwell = MenuDwell()
+    private var suppressArrivalHover = false
     private var dwellBlockedUntil = 0L
     private var lastTick = 0L
     private var lastFrame = 0L
-    private var previous = emptyMap<Int, Cursor>()
-    private var previousAt = 0L
+    private val swipeHistory = SwipeHistory()
     private var countdown = 0L
     private var lastBeat = 0
     private var reportedAnswer = ""
@@ -59,6 +58,8 @@ internal class FiestaArcade(
     private var report = ""
     private var confirmScoreShare = false
     private var ttsReady = false
+    private var speechLocale: Locale? = null
+    private var speechAvailable = false
     private var speaker: TextToSpeech? = TextToSpeech(activity) { status ->
         ttsReady = status == TextToSpeech.SUCCESS
     }
@@ -77,10 +78,14 @@ internal class FiestaArcade(
         if (!voice || !ttsReady || suspended) return
         val engine = speaker ?: return
         val language = if (filipino) Locale.forLanguageTag("fil-PH") else Locale.ENGLISH
-        val ttsVoice = engine.voices?.firstOrNull {
-            !it.isNetworkConnectionRequired && it.locale.language == language.language
-        } ?: return
-        if (engine.setVoice(ttsVoice) == TextToSpeech.SUCCESS) {
+        if (speechLocale != language) {
+            val offlineVoice = engine.voices?.firstOrNull {
+                !it.isNetworkConnectionRequired && it.locale.language == language.language
+            }
+            speechAvailable = offlineVoice != null && engine.setVoice(offlineVoice) == TextToSpeech.SUCCESS
+            speechLocale = language
+        }
+        if (speechAvailable) {
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "fiesta")
         }
     }
@@ -92,8 +97,8 @@ internal class FiestaArcade(
     fun pause() {
         suspended = true
         lastTick = 0L
-        previous = emptyMap()
-        hovered = null
+        swipeHistory.clear()
+        dwell.reset()
         speaker?.stop()
         music?.pause()
     }
@@ -138,7 +143,8 @@ internal class FiestaArcade(
 
     private fun transition(next: Shelf, now: Long) {
         stage = next
-        hovered = null
+        dwell.reset()
+        suppressArrivalHover = next == Shelf.RESULTS
         dwellBlockedUntil = now + 320
         buttons = emptyList()
         syncMusic()
@@ -233,7 +239,7 @@ internal class FiestaArcade(
                 countdown = 3_000L
                 lastBeat = 0
                 lastTick = now
-                previous = emptyMap()
+                swipeHistory.clear()
                 reportedAnswer = ""
                 feedback = RoundEvent.NONE
                 speak(tr("Ready to play?", "Handa ka na ba?"))
@@ -254,30 +260,27 @@ internal class FiestaArcade(
         if (width == 0 || height == 0) return
         val button = buttons.firstOrNull { it.contains(Cursor(x / width, y / height)) } ?: return
         action(button.id, now)
-        hovered = null
+        dwell.tap(button.id)
         dwellBlockedUntil = now + 500
     }
 
     private fun useDwell(cursors: Map<Int, Cursor>, now: Long) {
         if (now < dwellBlockedUntil || stage == Shelf.ROUND || stage == Shelf.COUNTDOWN ||
-            stage == Shelf.PARENT || stage == Shelf.PARENT_GATE) {
-            hovered = null
-            return
+            stage == Shelf.PARENT || stage == Shelf.PARENT_GATE) return
+        val activeButton = buttons.firstOrNull { it.id == dwell.target }
+        val hits = buildMap {
+            for ((side, cursor) in cursors) {
+                val button = activeButton?.takeIf { it.contains(cursor, margin = 9f) }
+                    ?: buttons.firstOrNull { it.contains(cursor) }
+                if (button != null) put(side, button.id)
+            }
         }
-        val retained = hovered?.let { (id, side) ->
-            val cursor = cursors[side]
-            if (cursor != null && buttons.any { it.id == id && it.contains(cursor) }) id to side else null
+        if (suppressArrivalHover) {
+            dwell.requireExit(hits)
+            suppressArrivalHover = false
         }
-        val next = retained ?: cursors.entries.firstNotNullOfOrNull { (side, cursor) ->
-            buttons.firstOrNull { it.contains(cursor) }?.let { it.id to side }
-        }
-        if (next != hovered) {
-            hovered = next
-            hoverSince = now
-        }
-        if (next != null && now - hoverSince >= dwellMs) {
-            action(next.first, now)
-            hovered = null
+        dwell.update(hits, now, dwellMs)?.let { id ->
+            action(id, now)
             dwellBlockedUntil = now + 500
         }
     }
@@ -294,7 +297,7 @@ internal class FiestaArcade(
                 sound(.8f)
             }
             if (countdown <= 0) {
-                previous = emptyMap()
+                swipeHistory.clear()
                 lastFrame = stamp
                 sound(1.25f)
                 transition(Shelf.ROUND, now)
@@ -310,12 +313,16 @@ internal class FiestaArcade(
             transition(Shelf.RESULTS, now)
             return
         }
-        if (cursors.isEmpty()) previous = emptyMap()
+        if (cursors.isEmpty()) swipeHistory.clear()
         if (stamp != lastFrame) {
             lastFrame = stamp
-            val contiguous = previousAt > 0 && stamp - previousAt in 1..145
             for ((side, cursor) in cursors) {
-                val event = session.attempt(cursor, previous[side].takeIf { contiguous }, aspect)
+                val origin = swipeHistory.origin(side, stamp, extended = false)
+                var event = session.attempt(cursor, origin, aspect, side)
+                if (game == ArcadeGame.PALAYOK && event == RoundEvent.NONE) {
+                    val earlier = swipeHistory.origin(side, stamp, extended = true)
+                    if (earlier != origin) event = session.attempt(cursor, earlier, aspect, side)
+                }
                 if (event != RoundEvent.NONE) {
                     feedback = event
                     feedbackAt = now
@@ -323,8 +330,7 @@ internal class FiestaArcade(
                     break
                 }
             }
-            previous = cursors
-            previousAt = stamp
+            swipeHistory.record(stamp, cursors)
         }
         if (game == ArcadeGame.ABAKADA && reportedAnswer != session.answer) {
             reportedAnswer = session.answer
@@ -349,10 +355,11 @@ internal class FiestaArcade(
         ArcadeGame.CLASSIC -> tr("Move a glove through the balloon to pop it.", "Idaan ang guwantes sa lobo para pumutok.")
     }
 
-    fun draw(c: Canvas, width: Int, height: Int, cursors: Map<Int, Cursor>, stamp: Long, now: Long) {
+    fun draw(c: Canvas, width: Int, height: Int, cursors: Map<Int, Cursor>,
+        visibleCursors: Map<Int, Cursor>, stamp: Long, now: Long) {
         if (width <= 0 || height <= 0) return
         tick(now, stamp, cursors, width.toFloat() / height)
-        useDwell(cursors, now)
+        useDwell(visibleCursors, now)
         val state = c.save()
         c.scale(width / 1000f, height / 480f)
         val controls = mutableListOf<ArcadeButton>()
@@ -484,5 +491,5 @@ internal class FiestaArcade(
     }
 
     private fun progress(button: ArcadeButton, now: Long) =
-        if (hovered?.first == button.id) ((now - hoverSince).toFloat() / dwellMs).coerceIn(0f, 1f) else 0f
+        dwell.progress(button.id, now, dwellMs)
 }

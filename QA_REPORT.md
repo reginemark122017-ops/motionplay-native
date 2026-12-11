@@ -21,4 +21,14 @@
 | Local scores, scorecard privacy, and benchmark export | NOT_TESTED | Restart and check saved scores. Inspect exported scorecard and report in the Android share sheet. |
 | Asset provenance for store distribution | REVIEW_REQUIRED | Original new assets are registered. Verify legacy pop and model redistribution terms before publication. |
 
-Local build output is in dist/. SHA-256: `537bb5cda0ba81e85e693588b1f01e2fa468ad761e021f2c1134a2162572b92d`. ADB reported no connected devices. The Phase 1 GitHub workflow was edited and checked locally. A hosted Phase 1 run and physical performance measurements are pending.
+Local build output is in dist/. SHA-256: `537bb5cda0ba81e85e693588b1f01e2fa468ad761e021f2c1134a2162572b92d`. ADB reported no connected devices. The Phase 1 GitHub workflow was edited and checked locally. The original Phase 1 build also passed GitHub Actions run 48542559800. Device measurements from the owner's Phase 1 recording are documented in PERFORMANCE_BENCHMARK.md.
+
+## P30 Pro recording follow-up
+
+**PASS (observed)** — The recording shows all four games starting and running. Pabitin reaches and Abakada correct/incorrect choices register, Palayok scores successful swipes, and Classic Balloon Pop remains playable. Card selection, Play dwell, returning Home, and changing Abakada from Letters to Numbers are visible.
+
+**REVIEW_REQUIRED** — Around 1:57, a glove disappears during the start of a fast Palayok swing and reappears after the hand passes the pot. Around 0:49, Replay begins its dwell while the results screen is appearing. The follow-up after these fixes should check fast swipes, stationary-hand scoring, and exiting then re-entering the lesson/replay buttons.
+
+**NOT_TESTED** — Touch-only navigation, sharing, TV mirroring, and physical motion-to-display latency cannot be verified from this recording.
+
+**PASS (follow-up build)** — Local Gradle assembled the updated debug APK and passed all 16 tests. Verified the APK signature, ZIP integrity, and embedded Pose Lite model. SHA-256: `44205dc0d23b23c236be0fd8b7f84c452770a27f87362738540062aa7d0026d0`. The updated tracking and dwell behavior still need a P30 Pro retest.

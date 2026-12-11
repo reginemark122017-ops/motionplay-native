@@ -82,6 +82,7 @@ internal class ArcadeRound(
     private var readyAt = 350L
     private var lastCatch = -10_000L
     private var catches = 0
+    private val consumedContacts = mutableMapOf<Int, Cursor>()
     private val level get() = if (difficulty == Difficulty.TODDLER) 0 else (catches / 5).coerceAtMost(3)
     val timeLeft get() = ((30_000L - elapsed + 999) / 1_000).toInt().coerceAtLeast(0)
     val finished get() = elapsed >= 30_000L
@@ -102,7 +103,15 @@ internal class ArcadeRound(
         if (game == ArcadeGame.PABITIN && elapsed - spawnedAt >= if (difficulty.easy) 5_000 else 3_800) spawn()
     }
 
-    fun attempt(current: Cursor, previous: Cursor?, aspect: Float): RoundEvent {
+    fun attempt(current: Cursor, previous: Cursor?, aspect: Float, side: Int = 0): RoundEvent {
+        val consumed = consumedContacts[side]
+        if (consumed != null) {
+            val release = if (difficulty == Difficulty.TODDLER) .085f else .12f
+            if (hypot((current.x - consumed.x) * aspect, current.y - consumed.y) < release) {
+                return RoundEvent.NONE
+            }
+            consumedContacts.remove(side)
+        }
         if (finished || elapsed < readyAt) return RoundEvent.NONE
         if (game == ArcadeGame.PALAYOK) {
             val from = previous ?: return RoundEvent.NONE
@@ -116,8 +125,11 @@ internal class ArcadeRound(
             val start = if (game == ArcadeGame.PABITIN) current else from
             intersects(start, current, Cursor(it.x, it.y + frameY), radius, aspect)
         } ?: return RoundEvent.NONE
+        if (game == ArcadeGame.PABITIN || game == ArcadeGame.ABAKADA) consumedContacts[side] = current
         lastHit = hit.copy(y = hit.y + frameY)
         if (game == ArcadeGame.ABAKADA && hit.value != answer) {
+            combo = 0
+            lastCatch = -10_000L
             readyAt = elapsed + 600
             targets = targets.filter { it != hit }
             return RoundEvent.MISS
