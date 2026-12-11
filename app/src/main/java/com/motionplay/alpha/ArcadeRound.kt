@@ -82,7 +82,8 @@ internal class ArcadeRound(
     private var readyAt = 350L
     private var lastCatch = -10_000L
     private var catches = 0
-    private val consumedContacts = mutableMapOf<Int, Cursor>()
+    private data class Contact(val target: Prize, val radius: Float)
+    private val consumedContacts = mutableMapOf<Int, Contact>()
     private val level get() = if (difficulty == Difficulty.TODDLER) 0 else (catches / 5).coerceAtMost(3)
     val timeLeft get() = ((30_000L - elapsed + 999) / 1_000).toInt().coerceAtLeast(0)
     val finished get() = elapsed >= 30_000L
@@ -106,8 +107,9 @@ internal class ArcadeRound(
     fun attempt(current: Cursor, previous: Cursor?, aspect: Float, side: Int = 0): RoundEvent {
         val consumed = consumedContacts[side]
         if (consumed != null) {
-            val release = if (difficulty == Difficulty.TODDLER) .085f else .12f
-            if (hypot((current.x - consumed.x) * aspect, current.y - consumed.y) < release) {
+            val target = consumed.target
+            val margin = if (difficulty == Difficulty.TODDLER) .012f else .022f
+            if (hypot((current.x - target.x) * aspect, current.y - target.y) < consumed.radius + margin) {
                 return RoundEvent.NONE
             }
             consumedContacts.remove(side)
@@ -119,14 +121,16 @@ internal class ArcadeRound(
             val minimum = if (difficulty == Difficulty.STANDARD) .040f else .022f
             if (movement < minimum || movement > .46f) return RoundEvent.NONE
         }
-        val from = previous ?: current
+        val from = if (consumed == null) previous ?: current else current
         val hit = targets.firstOrNull {
             // Pabitin uses the live reach position; hits in other games also accept a swipe through a target.
             val start = if (game == ArcadeGame.PABITIN) current else from
             intersects(start, current, Cursor(it.x, it.y + frameY), radius, aspect)
         } ?: return RoundEvent.NONE
-        if (game == ArcadeGame.PABITIN || game == ArcadeGame.ABAKADA) consumedContacts[side] = current
         lastHit = hit.copy(y = hit.y + frameY)
+        if (game == ArcadeGame.PABITIN || game == ArcadeGame.ABAKADA) {
+            consumedContacts[side] = Contact(hit.copy(y = hit.y + frameY), radius)
+        }
         if (game == ArcadeGame.ABAKADA && hit.value != answer) {
             combo = 0
             lastCatch = -10_000L

@@ -10,3 +10,7 @@
 Phase 1 rounds last 30 seconds after a countdown. Standard and Kids adjust target size and Pabitin pace after successful catches. Toddler keeps targets large and forgiving and continues through brief tracking loss. Family Challenge rotates a game weekly and shows two sequential local scores. It is turn-taking on one device.
 
 All set-up screens provide touch and hover. The Parent Zone and score sharing confirmation require touch. For Phase 1, physical testing should tune reach and swipe thresholds before adding further games.
+
+## Pabitin side-by-side
+
+VS and Team use the same 30-second clock with independent targets, cooldowns and scoring in each screen half. A hand can score only in the half of the body it was assigned to. VS shows a winner or tie. Team adds the two lane scores and awards a two-point bonus per paired catch within one second. The same catch cannot be paired twice. Two-player results are separate from the solo record. The weekly Family Challenge continues to use turn-taking.

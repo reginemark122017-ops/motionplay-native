@@ -36,6 +36,13 @@ internal class FiestaArcade(
     private var stage = Shelf.HOME
     private var game = ArcadeGame.PABITIN
     private var round: ArcadeRound? = null
+    private var pabitinMode = PabitinMode.SOLO
+    private var pabitinMatch: PabitinMatch? = null
+    private var matchHits = emptyList<Pair<Int, Prize>>()
+    private var matchHitAt = 0L
+    private var bothReady = false
+    @Volatile var multiplayerTracking = false
+        private set
     private var family = false
     private val weeklyGame: ArcadeGame
         get() = ArcadeGame.entries[LocalDate.now().get(WeekFields.ISO.weekOfWeekBasedYear()) % 3]
@@ -143,6 +150,7 @@ internal class FiestaArcade(
 
     private fun transition(next: Shelf, now: Long) {
         stage = next
+        multiplayerTracking = pabitinMatch != null && (next == Shelf.COUNTDOWN || next == Shelf.ROUND)
         dwell.reset()
         suppressArrivalHover = next == Shelf.RESULTS
         dwellBlockedUntil = now + 320
@@ -203,6 +211,8 @@ internal class FiestaArcade(
         when {
             id.startsWith("game:") -> {
                 game = ArcadeGame.valueOf(id.substringAfter(':'))
+                pabitinMode = PabitinMode.SOLO
+                pabitinMatch = null
                 family = false
                 transition(Shelf.DETAILS, now)
             }
@@ -210,6 +220,8 @@ internal class FiestaArcade(
             id == "family" -> transition(Shelf.FAMILY, now)
             id == "familyStart" -> {
                 game = weeklyGame
+                pabitinMode = PabitinMode.SOLO
+                pabitinMatch = null
                 family = true
                 familyScores.clear()
                 transition(Shelf.DETAILS, now)
@@ -232,10 +244,18 @@ internal class FiestaArcade(
             id == "music" -> { musicVolume = (musicVolume + 1) % 4; remember("music", musicVolume); syncMusic() }
             id == "voice" -> { voice = !voice; remember("voice", voice); if (voice) speak(tr("Ready to play?", "Handa ka na ba?")) }
             id == "dwell" -> { dwellMs = when (dwellMs) { 650 -> 800; 800 -> 1_150; else -> 650 }; remember("dwell", dwellMs) }
+            id.startsWith("pabitin:") -> pabitinMode = PabitinMode.valueOf(id.substringAfter(':'))
             id == "lesson" -> lesson = Lesson.entries[(lesson.ordinal + 1) % Lesson.entries.size]
             id == "begin" && game == ArcadeGame.CLASSIC -> openClassic()
             id == "begin" -> {
-                round = ArcadeRound(game, difficulty, if (difficulty == Difficulty.TODDLER) Lesson.PICTURES else lesson, filipino)
+                pabitinMatch = if (game == ArcadeGame.PABITIN && !family && pabitinMode != PabitinMode.SOLO) {
+                    PabitinMatch(pabitinMode, difficulty)
+                } else null
+                round = if (pabitinMatch == null) {
+                    ArcadeRound(game, difficulty, if (difficulty == Difficulty.TODDLER) Lesson.PICTURES else lesson, filipino)
+                } else null
+                bothReady = false
+                matchHits = emptyList()
                 countdown = 3_000L
                 lastBeat = 0
                 lastTick = now
@@ -260,7 +280,7 @@ internal class FiestaArcade(
         if (width == 0 || height == 0) return
         val button = buttons.firstOrNull { it.contains(Cursor(x / width, y / height)) } ?: return
         action(button.id, now)
-        dwell.tap(button.id)
+        dwell.tap(button.id, now)
         dwellBlockedUntil = now + 500
     }
 
@@ -276,7 +296,7 @@ internal class FiestaArcade(
             }
         }
         if (suppressArrivalHover) {
-            dwell.requireExit(hits)
+            dwell.requireExit(hits, now)
             suppressArrivalHover = false
         }
         dwell.update(hits, now, dwellMs)?.let { id ->
@@ -288,8 +308,16 @@ internal class FiestaArcade(
     private fun tick(now: Long, stamp: Long, cursors: Map<Int, Cursor>, aspect: Float) {
         val delta = if (lastTick == 0L || suspended) 0L else (now - lastTick).coerceAtLeast(0)
         lastTick = now
-        val session = round ?: return
+        val match = pabitinMatch
         if (stage == Shelf.COUNTDOWN) {
+            if (match != null) {
+                bothReady = cursors.keys.any { it / 2 == 0 } && cursors.keys.any { it / 2 == 1 }
+                if (!bothReady) {
+                    countdown = 3_000
+                    lastBeat = 0
+                    return
+                }
+            }
             countdown -= delta
             val beat = ((countdown + 999) / 1_000).toInt()
             if (beat != lastBeat && beat > 0) {
@@ -305,6 +333,23 @@ internal class FiestaArcade(
             return
         }
         if (stage != Shelf.ROUND) return
+        if (match != null) {
+            match.advance(delta)
+            if (match.finished) {
+                speak(tr("Well played!", "Ang galing!"))
+                transition(Shelf.RESULTS, now)
+            } else if (stamp != lastFrame) {
+                lastFrame = stamp
+                val hits = match.catch(cursors, aspect)
+                if (hits.isNotEmpty()) {
+                    matchHits = hits
+                    matchHitAt = now
+                    sound(if (hits.size == 2) 1.25f else 1f)
+                }
+            }
+            return
+        }
+        val session = round ?: return
         session.advance(delta)
         if (session.finished) {
             record(game, session.score)
@@ -376,7 +421,8 @@ internal class FiestaArcade(
                     val item = control("game:${title.name}", title.title, 25f + i * 242f, 162f, 224f, 203f)
                     controls += item
                     art.card(c, item.bounds, title, description(title),
-                        tr("1 player • ${difficulty.title}", "1 manlalaro • ${difficulty.filipino}"), progress(item, now))
+                        if (title == ArcadeGame.PABITIN) tr("1–2 players", "1–2 manlalaro")
+                            else tr("1 player • ${difficulty.title}", "1 manlalaro • ${difficulty.filipino}"), progress(item, now))
                 }
                 controls += control("family", tr("Family Challenge", "Hamon ng Pamilya"), 25f, 390f, 180f)
                 controls += control("scores", tr("High Scores", "Mga Rekord"), 215f, 390f, 165f)
@@ -393,14 +439,30 @@ internal class FiestaArcade(
                 if (game == ArcadeGame.ABAKADA && difficulty != Difficulty.TODDLER) {
                     controls += control("lesson", lesson.name(filipino), 240f, 349f)
                 }
-                controls += control("begin", tr("Play", "Laro na"), 530f, 349f)
+                if (game == ArcadeGame.PABITIN && !family) {
+                    for ((index, mode) in PabitinMode.entries.withIndex()) {
+                        val title = when (mode) {
+                            PabitinMode.SOLO -> tr("Solo", "Mag-isa")
+                            PabitinMode.VS -> "VS"
+                            PabitinMode.TEAM -> tr("Team", "Koponan")
+                        }
+                        controls += control("pabitin:${mode.name}",
+                            if (pabitinMode == mode) "✓ $title" else title, 260f + 165f * index, 309f, 150f, 44f)
+                    }
+                    controls += control("begin", tr("Play", "Laro na"), 392f, 366f, 215f, 44f)
+                } else controls += control("begin", tr("Play", "Laro na"), 530f, 349f)
             }
             Shelf.COUNTDOWN -> {
                 art.fill(c, 310f, 130f, 380f, 220f, 25f, art.navy)
                 art.text(c, game.title, 500f, 190f, 34f, center = true)
-                art.text(c, ((countdown + 999) / 1_000).coerceAtLeast(1).toString(), 500f, 303f, 95f, art.yellow, true)
+                if (pabitinMatch != null && !bothReady) {
+                    art.text(c, tr("One player on each side", "Isang manlalaro sa bawat panig"), 500f, 252f, 19f, center = true)
+                    art.text(c, tr("Show a hand and both shoulders", "Ipakita ang kamay at dalawang balikat"), 500f, 284f, 18f, art.yellow, true)
+                } else art.text(c, ((countdown + 999) / 1_000).coerceAtLeast(1).toString(), 500f, 303f, 95f, art.yellow, true)
             }
             Shelf.ROUND -> {
+                val match = pabitinMatch
+                if (match != null) drawMatch(c, match, now) else {
                 val session = checkNotNull(round)
                 art.fill(c, 340f, 36f, 320f, 43f, 13f, art.navy)
                 art.text(c, "${tr("Score", "Puntos")} ${session.score}   ×${session.combo}   ${session.timeLeft}s", 500f, 65f, 24f, center = true)
@@ -422,7 +484,26 @@ internal class FiestaArcade(
                     } else session.lastHit?.let { art.burst(c, it, now - feedbackAt, performance.effects) }
                 }
             }
+            }
             Shelf.RESULTS -> {
+                val match = pabitinMatch
+                if (match != null) {
+                    art.text(c, "${game.title} • ${match.mode.name}", 500f, 132f, 42f, center = true)
+                    val result = if (match.mode == PabitinMode.TEAM) {
+                        tr("Team score ${match.teamScore}", "Puntos ng koponan ${match.teamScore}")
+                    } else when {
+                        match.winner > 0 -> tr("Blue wins!", "Panalo ang asul!")
+                        match.winner < 0 -> tr("Coral wins!", "Panalo ang pula!")
+                        else -> tr("Tie!", "Tabla!")
+                    }
+                    art.text(c, result, 500f, 210f, 41f, art.yellow, true)
+                    art.text(c, tr("Blue", "Asul") + " ${match.lanes[0].score}", 325f, 272f, 28f, art.blue, true)
+                    art.text(c, tr("Coral", "Pula") + " ${match.lanes[1].score}", 675f, 272f, 28f, art.red, true)
+                    if (match.mode == PabitinMode.TEAM) {
+                        art.text(c, tr("Together bonus", "Bonus sa sabay na huli") + " +${match.teamBonus}", 500f, 311f, 22f, center = true)
+                    }
+                    controls += control("begin", tr("Replay", "Ulit"), 392f, 348f)
+                } else {
                 val session = checkNotNull(round)
                 art.text(c, game.title, 500f, 132f, 42f, center = true)
                 art.text(c, "${tr("Score", "Puntos")} ${session.score} • ${tr("Best", "Rekord")} ${best(game)}",
@@ -434,6 +515,7 @@ internal class FiestaArcade(
                 if (!family || familyScores.size < 2) controls += control("begin",
                     if (family) tr("Next player", "Susunod na manlalaro") else tr("Replay", "Ulit"), 235f, 335f)
                 controls += control("share", tr("Share scorecard", "Ibahagi ang puntos"), 550f, 335f)
+            }
             }
             Shelf.FAMILY -> {
                 art.text(c, tr("Family Challenge", "Hamon ng Pamilya"), 500f, 130f, 41f, center = true)
@@ -488,6 +570,21 @@ internal class FiestaArcade(
         buttons = controls
         for (button in controls) if (!button.id.startsWith("game:")) art.button(c, button, progress(button, now))
         c.restoreToCount(state)
+    }
+
+    private fun drawMatch(c: Canvas, match: PabitinMatch, now: Long) {
+        art.fill(c, 497f, 84f, 6f, 319f, 3f, art.cream)
+        val left = match.lanes[0].score
+        val right = match.lanes[1].score
+        art.fill(c, 157f, 36f, 180f, 44f, 12f, art.blue)
+        art.fill(c, 663f, 36f, 180f, 44f, 12f, art.red)
+        art.text(c, "${tr("Blue", "Asul")} $left", 247f, 65f, 23f, center = true)
+        art.text(c, "${tr("Coral", "Pula")} $right", 753f, 65f, 23f, center = true)
+        art.fill(c, 352f, 36f, 296f, 44f, 12f, art.navy)
+        val score = if (match.mode == PabitinMode.TEAM) "${tr("Team", "Koponan")} ${match.teamScore}" else "VS"
+        art.text(c, "$score   ${match.timeLeft}s", 500f, 65f, 23f, center = true)
+        match.lanes.forEachIndexed { lane, round -> art.field(c, round, lane) }
+        for ((_, at) in matchHits) art.burst(c, at, now - matchHitAt, performance.effects)
     }
 
     private fun progress(button: ArcadeButton, now: Long) =

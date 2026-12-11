@@ -2,6 +2,10 @@
 
 ## Unreleased — Filipino Games Edition Phase 1
 
+- Added side-by-side VS and Team to Pabitin Fiesta. Both use the same camera and Pose Lite model. VS tracks individual lane scores and Team adds a shared score and a paired-catch bonus. Stand on opposite sides with one hand each visible to start the countdown.
+
+- Tightened the Phase 1 retest fixes. Prize contact rearms when the glove clears the scored target and a margin. Menu activation survives brief tracking gaps without rearming. Per-hand optical flow can recover from the last confirmed patch within 95 ms, and never draws or scores an unvalidated sample.
+
 - Reviewed the Phase 1 P30 Pro recording. Menu dwell now tracks the visible glove, tolerates small movement around a control, and requires leaving a control between activations. Results ignore buttons already beneath the gloves.
 - Held hands cannot repeatedly collect respawned Pabitin or Abakada targets. An incorrect Abakada answer resets the combo without removing points. Palayok tries a short window of consecutive valid samples for controlled swipes.
 - Added a bounded, validated optical-flow retry when a short AI replay loses a hand. Reuse the selected offline speech voice for lesson prompts to avoid querying the speech engine on each answer.

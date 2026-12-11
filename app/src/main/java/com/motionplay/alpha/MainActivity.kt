@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.*
 
 private data class Sample(
-    val hands: List<Hand>, val frame: Gray, val stamp: Long, val shoulders: Shoulders?
+    val hands: List<Hand>, val frame: Gray, val stamp: Long, val shoulders: Shoulders?, val multiplayer: Boolean
 )
 private data class TrackingFrame(
     val hands: List<Hand> = emptyList(),
@@ -48,6 +48,7 @@ class MainActivity:ComponentActivity(){
     private val aiThread=Executors.newSingleThreadExecutor()
     private val busy=AtomicBoolean(false)
     @Volatile private var pose:PoseLandmarker?=null
+    private var multiplayerPose: PoseLandmarker? = null
     @Volatile private var anchor:Sample?=null
     @Volatile private var handLock: HandLock? = null
     private data class AiDiagnostics(
@@ -63,11 +64,10 @@ class MainActivity:ComponentActivity(){
     private var analysis: ImageAnalysis? = null
     private var boundPreview: Preview? = null
     private var videoTimestamp = -1L
-    private var prev:Gray?=null
+    private val liveFlow = LiveHandFlow()
+    private var trackingMultiplayer = false
     private val history=java.util.ArrayDeque<Pair<Long,Gray>>()
     private var usedAnchor=0L
-    private var hands=emptyList<Hand>()
-    private var handStamp=0L
     private lateinit var preview:PreviewView
     private lateinit var game:Arena
     private lateinit var arcade: FiestaArcade
@@ -102,10 +102,7 @@ class MainActivity:ComponentActivity(){
         setContentView(FrameLayout(this).apply{addView(preview);addView(game)})
         aiThread.execute{
             try{
-                pose=PoseLandmarker.createFromOptions(this,PoseLandmarker.PoseLandmarkerOptions.builder()
-                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("pose_landmarker_lite.task").build())
-                    .setRunningMode(RunningMode.VIDEO).setNumPoses(1)
-                    .setMinPoseDetectionConfidence(0.4f).setMinTrackingConfidence(0.4f).build())
+                pose = createDetector(1)
                 modelStatus = ""
             } catch (e: Exception) {
                 modelStatus = "Model: " + e.message
@@ -172,6 +169,11 @@ class MainActivity:ComponentActivity(){
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun createDetector(count: Int): PoseLandmarker = PoseLandmarker.createFromOptions(this,PoseLandmarker.PoseLandmarkerOptions.builder()
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("pose_landmarker_lite.task").build())
+                    .setRunningMode(RunningMode.VIDEO).setNumPoses(count)
+                    .setMinPoseDetectionConfidence(0.4f).setMinTrackingConfidence(0.4f).build())
+
     private fun process(img: ImageProxy) {
         val now = SystemClock.elapsedRealtime()
         estimatedGaps = cameraCadence.observe(img.imageInfo.timestamp)
@@ -179,50 +181,51 @@ class MainActivity:ComponentActivity(){
         val gray = frame.gray(160)
         history.addLast(Pair(now,gray))
         while(history.size>12)history.removeFirst()
-        val a=anchor
+        val multiplayer = arcade.multiplayerTracking
+        if (multiplayer != trackingMultiplayer) {
+            trackingMultiplayer = multiplayer
+            liveFlow.clear()
+            usedAnchor = 0
+        }
+        val a = anchor?.takeIf { it.multiplayer == multiplayer }
         val lock = handLock
-        val previousFrame = prev
-        if (lock != null && !lock.accepts(a?.shoulders)) {
-            hands = emptyList()
-            usedAnchor = a?.stamp ?: 0L
-        } else if(a!=null && a.stamp!=usedAnchor){
-            val seeds = if (lock == null) a.hands else a.hands.filter { it.side == lock.side }
-            hands=if (now-a.stamp<350 && (history.peekFirst()?.first ?: now) <= a.stamp) {
-                var old=a.frame
-                var corrected=seeds
-                for ((stamp, next) in history) {
-                    if (corrected.isEmpty()) break
-                    if (stamp > a.stamp) {
-                        corrected = corrected.mapNotNull { Flow.move(old, next, it, allowFast = now - stamp <= 80) }
-                        old = next
+        val seeds = if (lock != null && !lock.accepts(a?.shoulders)) emptyList()
+            else a?.hands.orEmpty().filter { lock == null || it.side == lock.side }
+        val hands = when {
+            a == null || seeds.isEmpty() || now - a.stamp >= 650 -> {
+                liveFlow.clear()
+                usedAnchor = a?.stamp ?: 0L
+                emptyList()
+            }
+            a.stamp != usedAnchor -> {
+                usedAnchor = a.stamp
+                if (now - a.stamp >= 350 || (history.peekFirst()?.first ?: now) > a.stamp) {
+                    liveFlow.clear()
+                    emptyList()
+                } else {
+                    var old = a.frame
+                    var corrected = seeds
+                    for ((stamp, next) in history) {
+                        if (corrected.isEmpty()) break
+                        if (stamp > a.stamp) {
+                            corrected = corrected.mapNotNull { Flow.move(old, next, it, allowFast = now - stamp <= 80) }
+                            old = next
+                        }
                     }
+                    val recovered = seeds.filter { seed -> corrected.none { it.side == seed.side } }
+                        .mapNotNull { seed ->
+                            liveFlow.follow(seed.side, gray, now)?.takeIf {
+                                hypot(it.x - seed.x, it.y - seed.y) < .3f
+                            } ?: if (now - a.stamp <= 170) Flow.move(a.frame, gray, seed) else null
+                        }
+                    corrected + recovered
                 }
-                // A blurred historical frame can break replay even when the live track is valid.
-                val recovered = if (previousFrame != null && now - handStamp < 180) {
-                    hands.filter { current ->
-                        seeds.any { it.side == current.side } &&
-                            corrected.none { it.side == current.side }
-                    }.mapNotNull { Flow.move(previousFrame, gray, it) }.filter { current ->
-                        val seed = seeds.first { it.side == current.side }
-                        hypot(current.x - seed.x, current.y - seed.y) < .3f
-                    }
-                } else emptyList()
-                // A short direct match can bridge a blurred intermediate frame without guessing position.
-                val reacquired = if (now - a.stamp <= 170) {
-                    seeds.filter { seed ->
-                        corrected.none { it.side == seed.side } && recovered.none { it.side == seed.side }
-                    }.mapNotNull { Flow.move(a.frame, gray, it) }
-                } else emptyList()
-                corrected + recovered + reacquired
-            }else emptyList()
-            usedAnchor = a.stamp
-        }else if(previousFrame!=null && now-handStamp<350 && a!=null && now-a.stamp<650){
-            hands=hands.mapNotNull{Flow.move(previousFrame,gray,it)}
-        }else hands=emptyList()
-        if (lock != null) hands = hands.filter { it.side == lock.side }
-        if (hands.isNotEmpty()) handStamp = now
-        prev=gray
-        game.updateHands(hands, now, a?.stamp ?: 0L, frame.width, frame.height, a?.shoulders)
+            }
+            else -> seeds.mapNotNull { liveFlow.follow(it.side, gray, now) }
+        }
+        val accepted = if (multiplayer) hands.filter { pabitinLane(1f - it.x) == it.side / 2 } else hands
+        liveFlow.remember(accepted, seeds, gray, now)
+        game.updateHands(accepted, now, a?.stamp ?: 0L, frame.width, frame.height, a?.shoulders)
         val detector = pose ?: return
         if (!busy.compareAndSet(false, true)) return
         if (Build.VERSION.SDK_INT >= 29 && now - lastThermalCheck >= 2_000) {
@@ -242,37 +245,47 @@ class MainActivity:ComponentActivity(){
         aiThread.execute {
             try {
                 val begin = SystemClock.elapsedRealtime()
+                val activeDetector = if (multiplayer) multiplayerPose ?: createDetector(2).also {
+                    multiplayerPose = it
+                } else detector
                 val mp = BitmapImageBuilder(input).build()
-                val result = try { detector.detectForVideo(mp, timestamp) } finally { mp.close() }
-                val detected = result.landmarks().firstOrNull()
-                fun point(id: Int, side: Int): Hand? = detected?.getOrNull(id)?.takeIf {
-                    it.visibility().orElse(1f) > 0.35f && it.x().isFinite() && it.y().isFinite()
-                }?.let { Hand(it.x(), it.y(), side) }
-                val left = point(11, 0)
-                val right = point(12, 1)
-                val shoulders = if (left != null && right != null) {
-                    Shoulders.from(left, right, frame.width.toFloat() / frame.height)
-                } else null
-                val output = if (detected == null) emptyList() else handLandmarks.mapIndexedNotNull { side, ids ->
-                    val points = ids.map { id -> point(id, side) }
-                    palmCenter(points[0], points[1], points[2], points[3])?.takeIf {
-                        it.x in 0f..1f && it.y in 0f..1f
-                    }
-                }
-                anchor = Sample(output, gray, now, shoulders)
-                val end = SystemClock.elapsedRealtime()
-                inferenceWidth = width
+                val result = try { activeDetector.detectForVideo(mp, timestamp) } finally { mp.close() }
                 var visibilitySum = 0f
                 var visibilityCount = 0
-                for (hand in output) {
-                    for (id in handLandmarks[hand.side]) {
-                        val visibility = detected?.getOrNull(id)?.visibility()?.orElse(-1f) ?: -1f
+                val candidates = result.landmarks().map { detected ->
+                    fun point(id: Int, side: Int): Hand? = detected.getOrNull(id)?.takeIf {
+                        it.visibility().orElse(1f) > 0.35f && it.x().isFinite() && it.y().isFinite()
+                    }?.let { Hand(it.x(), it.y(), side) }
+                    val left = point(11, 0)
+                    val right = point(12, 1)
+                    val shoulders = if (left != null && right != null) {
+                        Shoulders.from(left, right, frame.width.toFloat() / frame.height)
+                    } else null
+                    val palms = handLandmarks.mapIndexedNotNull { side, ids ->
+                        val points = ids.map { id -> point(id, side) }
+                        palmCenter(points[0], points[1], points[2], points[3])?.takeIf {
+                            it.x in 0f..1f && it.y in 0f..1f
+                        }
+                    }
+                    for (hand in palms) for (id in handLandmarks[hand.side]) {
+                        val visibility = detected.getOrNull(id)?.visibility()?.orElse(-1f) ?: -1f
                         if (visibility in 0f..1f) {
                             visibilitySum += visibility
                             visibilityCount++
                         }
                     }
+                    shoulders to palms
                 }
+                val output = if (multiplayer) {
+                    candidates.mapNotNull { (shoulders, palms) ->
+                        shoulders?.let(::playerLane)?.let { it to palms }
+                    }.groupBy { it.first }.flatMap { (lane, candidatesInLane) ->
+                        candidatesInLane.singleOrNull()?.let { laneHands(lane, it.second) }.orEmpty()
+                    }
+                } else candidates.firstOrNull()?.second.orEmpty()
+                anchor = Sample(output, gray, now, candidates.firstOrNull()?.first, multiplayer)
+                val end = SystemClock.elapsedRealtime()
+                inferenceWidth = width
                 val confidence = if (visibilityCount == 0) null
                     else (visibilitySum * 100 / visibilityCount).roundToInt()
                 aiDiagnostics = AiDiagnostics(
@@ -309,7 +322,10 @@ class MainActivity:ComponentActivity(){
         sounds.release()
         // Close the detector after the final camera callback and any inference it submitted.
         cameraThread.execute {
-            aiThread.execute { pose?.close() }
+            aiThread.execute {
+                multiplayerPose?.close()
+                pose?.close()
+            }
             aiThread.shutdown()
         }
         cameraThread.shutdown()
@@ -347,10 +363,16 @@ class MainActivity:ComponentActivity(){
             cursorMotion.clear()
         }
 
-        private fun drawGloves(canvas: Canvas, points: Collection<Pair<Float, Float>>) {
+        private fun drawGloves(canvas: Canvas, points: Map<Int, Cursor>) {
             val half = height * .06f
             paint.alpha = 255
-            for ((x, y) in points) {
+            for ((side, point) in points) {
+                val x = point.x * width
+                val y = point.y * height
+                if (arcade.multiplayerTracking) {
+                    paint.color = if (side / 2 == 0) 0xff2474d2.toInt() else 0xffff595e.toInt()
+                    canvas.drawCircle(x, y, half * 1.08f, paint)
+                }
                 gloveRect.set(x - half, y - half, x + half, y + half)
                 canvas.drawBitmap(glove, null, gloveRect, paint)
             }
@@ -439,7 +461,6 @@ class MainActivity:ComponentActivity(){
                 Cursor(value.first / width.coerceAtLeast(1), value.second / height.coerceAtLeast(1))
             }
             val displayCursors = cursorMotion.update(rawCursors, frame.stamp, now)
-            val renderPoints = displayCursors.values.map { it.x * width to it.y * height }
             val currentAi = ai?.takeIf { now - it.completedAt < 1_000 }
             val analysisCurrent = now - frame.stamp < 1_000
             val analyzerFps = if (analysisCurrent) frame.analyzerFps else 0
@@ -458,7 +479,7 @@ class MainActivity:ComponentActivity(){
             arcade.benchmark(now, "$diagnostics | $details | $health")
             if (!classic) {
                 arcade.draw(c, width, height, rawCursors, displayCursors, frame.stamp, now)
-                drawGloves(c, renderPoints)
+                drawGloves(c, displayCursors)
                 drawDiagnostics(c, diagnostics, details, health)
                 postInvalidateOnAnimation()
                 return
@@ -517,7 +538,7 @@ class MainActivity:ComponentActivity(){
                 else -> "Hand lock: OFF"
             }
             label(c, lockLabel, width * .42f, 40f, 22f)
-            drawGloves(c, renderPoints)
+            drawGloves(c, displayCursors)
             previous = pts
             label(c, "Home", width * .87f, 40f, 22f)
             drawDiagnostics(c, diagnostics, details, health)

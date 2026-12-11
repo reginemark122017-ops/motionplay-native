@@ -101,13 +101,15 @@ internal class FiestaCanvas {
         }
     }
 
-    fun field(c: Canvas, round: ArcadeRound) {
+    fun field(c: Canvas, round: ArcadeRound, lane: Int? = null) {
+        val span = if (lane == null) 1000f else 500f
+        val start = if (lane == null) 0f else lane * span
         if (round.game == ArcadeGame.PABITIN) {
             val y = (if (round.difficulty.easy) .49f else .32f) * 480 + round.frameY * 480 - 52
-            fill(c, 120f, y, 760f, 12f, 6f, 0xffb98545.toInt())
+            fill(c, start + span * .12f, y, span * .76f, 12f, 6f, 0xffb98545.toInt())
             round.targets.forEach {
                 val targetY = (it.y + round.frameY) * 480
-                fill(c, it.x * 1000 - 2, y + 10, 4f, (targetY - y - 22).coerceAtLeast(1f), 2f, cream)
+                fill(c, start + it.x * span - 2, y + 10, 4f, (targetY - y - 22).coerceAtLeast(1f), 2f, cream)
             }
         }
         for (target in round.targets) {
@@ -120,7 +122,7 @@ internal class FiestaCanvas {
             val tint = if (lesson == Lesson.COLORS && round.game == ArcadeGame.ABAKADA) colors[target.value.toInt()] else {
                 if (round.game == ArcadeGame.ABAKADA) yellow else red
             }
-            val x = target.x * 1000
+            val x = start + target.x * span
             val y = (target.y + round.frameY) * 480
             if (round.game == ArcadeGame.PALAYOK) fill(c, x - 4, y - 65, 8f, 36f, 4f, 0xffb98545.toInt())
             icon(c, round.game, x, y, target.golden, symbol, round.radius * 410, tint)

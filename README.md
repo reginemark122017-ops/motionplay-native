@@ -18,6 +18,8 @@ Gradle writes the APK to `app/build/outputs/apk/debug/app-debug.apk`. The model 
 
 ## Play and retest
 
+In **Pabitin Fiesta**, choose **Solo**, **VS**, or **Team** before Play. For two-player games, stand side by side, one player in each half of the mirrored preview. Show both shoulders and at least one hand per player. Blue plays on screen-left and Coral on screen-right. VS compares individual scores. Team adds both scores and gives two bonus points when each player catches a prize within one second.
+
 1. Install the verified debug APK on the Huawei P30 Pro and allow the camera. Test the handset alone before trying the phone's supported TV mirroring.
 2. Hover on a card or tap it. Read the play-area reminder, then start each game. Reach into Pabitin prizes, make short controlled Palayok swipes and pop the matching Abakada answer. No jumping or real props are required.
 3. Test Abakada wrong answers, voice on and off, Filipino and English, picture matching in Toddler Mode, and countdown and replay. Background and resume the app halfway through a round.

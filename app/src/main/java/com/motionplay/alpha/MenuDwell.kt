@@ -5,27 +5,30 @@ internal class MenuDwell {
         private set
     private var side: Int? = null
     private var started = 0L
-    private var blocked = emptySet<String>()
+    private val blocked = mutableMapOf<String, Long>()
 
     fun reset() {
         target = null
         side = null
-        blocked = emptySet()
+        blocked.clear()
     }
 
-    fun requireExit(hits: Map<Int, String>) {
+    fun requireExit(hits: Map<Int, String>, now: Long) {
         reset()
-        blocked = hits.values.toSet()
+        for (id in hits.values) blocked[id] = now
     }
 
-    fun tap(id: String) {
+    fun tap(id: String, now: Long) {
         target = null
         side = null
-        blocked = blocked + id
+        // Touch temporarily suspends dwell, so start the release grace after that interval.
+        blocked[id] = now + 500
     }
 
     fun update(hits: Map<Int, String>, now: Long, dwellMs: Int): String? {
-        blocked = blocked.filterTo(mutableSetOf()) { it in hits.values }
+        val occupied = hits.values
+        blocked.entries.removeAll { (id, lastSeen) -> id !in occupied && now - lastSeen >= 180 }
+        for (id in occupied) if (id in blocked) blocked[id] = now
         val next = hits.entries.firstOrNull { it.key == side && it.value == target }
             ?: hits.entries.firstOrNull { it.value !in blocked }
         if (next?.key != side || next?.value != target) {
@@ -35,7 +38,7 @@ internal class MenuDwell {
         }
         if (next == null || now - started < dwellMs) return null
         val selected = next.value
-        blocked = blocked + selected
+        blocked[selected] = now
         target = null
         side = null
         return selected

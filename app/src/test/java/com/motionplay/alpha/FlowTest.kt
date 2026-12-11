@@ -8,6 +8,27 @@ import kotlin.random.Random
 
 class FlowTest {
     @Test
+    fun liveTrackerCanSkipABlurredFrameWithoutPublishingAStaleHand() {
+        val size = 80
+        val pixels = Random(31).nextBytes(size * size)
+        val original = Gray(size, size, pixels)
+        val blurred = Gray(size, size, ByteArray(pixels.size))
+        val shifted = ByteArray(pixels.size)
+        for (y in 0 until size) {
+            for (x in 0 until size - 5) shifted[y * size + x + 5] = pixels[y * size + x]
+        }
+        val clean = Gray(size, size, shifted)
+        val hand = Hand(.5f, .5f)
+        val tracker = LiveHandFlow()
+        tracker.remember(listOf(hand), listOf(hand), original, 100)
+        assertNull(tracker.follow(hand.side, blurred, 140))
+        tracker.remember(emptyList(), listOf(hand), blurred, 140)
+        val recovered = checkNotNull(tracker.follow(hand.side, clean, 180))
+        assertEquals(.5f + 5f / size, recovered.x, .001f)
+        assertNull(tracker.follow(hand.side, clean, 200))
+    }
+
+    @Test
     fun palmAnchorPrefersIndexAndPinkyOverThumb() {
         val center = checkNotNull(palmCenter(
             Hand(.5f, .8f, 1), Hand(.4f, .4f, 1), Hand(.6f, .4f, 1), Hand(.1f, .5f, 1)

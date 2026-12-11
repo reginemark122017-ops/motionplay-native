@@ -32,3 +32,17 @@ Local build output is in dist/. SHA-256: `537bb5cda0ba81e85e693588b1f01e2fa468ad
 **NOT_TESTED** — Touch-only navigation, sharing, TV mirroring, and physical motion-to-display latency cannot be verified from this recording.
 
 **PASS (follow-up build)** — Local Gradle assembled the updated debug APK and passed all 16 tests. Verified the APK signature, ZIP integrity, and embedded Pose Lite model. SHA-256: `44205dc0d23b23c236be0fd8b7f84c452770a27f87362738540062aa7d0026d0`. The updated tracking and dwell behavior still need a P30 Pro retest.
+
+## Second P30 Pro recording
+
+**PASS (observed)** — The recorded build increments Pabitin, Palayok and Abakada scores; Palayok rises from 33 to 36 near 1:43 and registers additional swipes immediately after. Family Challenge's Next player action opens a new countdown near 5:57 and retains the two results (7 and 17). Results stays open through the sampled transitions.
+
+**REVIEW_REQUIRED** — A swing passes a pot without a cursor around 1:42 and is followed by successful tracked swipes. The recording does not isolate a stationary-hand scoring test or a dwell dropout while the glove is continuously held on one action. Follow-up fixes address both through regression tests and need a phone retest.
+
+**PASS (second follow-up build)** — Gradle assembled the debug APK and passed all 17 tests. Verified signature, ZIP integrity and the packaged model. SHA-256: `195dc80be0c7a47e97955255c34de63cf04138b59ab32e1884c72a51260678b8`. The revised behavior still needs a P30 Pro retest.
+
+## Pabitin two-player device checklist
+
+**NOT_TESTED** — Start VS and Team on the P30 Pro. Verify the countdown waits for one hand and shoulders on each side. Check that a player crossing the divider cannot collect an opponent's prize, that VS totals stay separate, and that Team awards +2 for a paired catch. Repeat with overlapping players, a player leaving mid-round, replay and returning to a solo game. Compare tracking rates against Solo. Test VS ties and return to Home with both touch and Android Back.
+
+**PASS (Pabitin multiplayer build)** — Gradle assembled the debug APK and passed all 20 tests, including mirrored lane filtering, simultaneous VS scoring and Team bonus pairing. Verified signature, ZIP integrity and packaged model. SHA-256: `5c5e38833b410d194908deccd1b6e9173ee470ebf817bf839e9f3f0e6738211c`.
