@@ -223,7 +223,11 @@ class MainActivity:ComponentActivity(){
             }
             else -> seeds.mapNotNull { liveFlow.follow(it.side, gray, now) }
         }
-        val accepted = if (multiplayer) hands.filter { pabitinLane(1f - it.x) == it.side / 2 } else hands
+        val accepted = when {
+            multiplayer -> hands.filter { pabitinLane(1f - it.x) == it.side / 2 }
+            arcade.palayokTracking -> distinctSwipeHands(hands, seeds, frame.width.toFloat() / frame.height)
+            else -> hands
+        }
         liveFlow.remember(accepted, seeds, gray, now)
         game.updateHands(accepted, now, a?.stamp ?: 0L, frame.width, frame.height, a?.shoulders)
         val detector = pose ?: return
@@ -479,7 +483,10 @@ class MainActivity:ComponentActivity(){
             val health = "Pose ${currentAi?.poses ?: 0} | Visibility $confidence | Est. gaps $estimatedGaps | Heap ${heap}MB | Thermal $thermal"
             arcade.benchmark(now, "$diagnostics | $details | $health")
             if (!classic) {
-                arcade.draw(c, width, height, rawCursors, displayCursors, frame.stamp, now)
+                val links = if (arcade.palayokTracking) frame.hands.mapNotNull { hand ->
+                    hand.linkedFrom?.let { hand.side to it }
+                }.toMap() else emptyMap()
+                arcade.draw(c, width, height, rawCursors, displayCursors, frame.stamp, now, links)
                 drawGloves(c, displayCursors)
                 drawDiagnostics(c, diagnostics, details, health)
                 postInvalidateOnAnimation()

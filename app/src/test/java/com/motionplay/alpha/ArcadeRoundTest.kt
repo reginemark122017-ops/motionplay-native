@@ -8,6 +8,35 @@ import org.junit.Test
 
 class ArcadeRoundTest {
     @Test
+    fun vsCountdownPausesForBriefLossAndResetsAfterSustainedLoss() {
+        val countdown = ReadyCountdown()
+        countdown.update(1_000, true)
+        countdown.update(1_000, true)
+        assertEquals(2_000L, countdown.remaining)
+        countdown.update(120, false)
+        assertFalse(countdown.waiting)
+        countdown.update(40, true)
+        assertEquals(2_000L, countdown.remaining)
+        countdown.update(1_000, true)
+        assertEquals(1_000L, countdown.remaining)
+        countdown.update(450, false)
+        assertTrue(countdown.waiting)
+        assertEquals(3_000L, countdown.remaining)
+    }
+
+    @Test
+    fun palayokBridgesOneMissingSampleOnlyWithMatchingFlowEvidence() {
+        val history = SwipeHistory()
+        val cursor = Cursor(.25f, .5f)
+        history.record(100, mapOf(0 to cursor))
+        history.record(140, emptyMap())
+        assertEquals(null, history.origin(0, 180, extended = false))
+        assertEquals(null, history.origin(0, 180, extended = false, linkedFrom = 90))
+        assertEquals(cursor, history.origin(0, 180, extended = false, linkedFrom = 100))
+        assertEquals(null, history.origin(0, 200, extended = false, linkedFrom = 100))
+    }
+
+    @Test
     fun stationaryHandCannotCollectRespawnedPabitinPrize() {
         val round = ArcadeRound(ArcadeGame.PABITIN, Difficulty.TODDLER, Lesson.PICTURES, false)
         round.advance(500)

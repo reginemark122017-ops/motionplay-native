@@ -46,3 +46,9 @@ Local build output is in dist/. SHA-256: `537bb5cda0ba81e85e693588b1f01e2fa468ad
 **NOT_TESTED** — Start VS and Team on the P30 Pro. Verify the countdown waits for one hand and shoulders on each side. Check that a player crossing the divider cannot collect an opponent's prize, that VS totals stay separate, and that Team awards +2 for a paired catch. Repeat with overlapping players, a player leaving mid-round, replay and returning to a solo game. Compare tracking rates against Solo. Test VS ties and return to Home with both touch and Android Back.
 
 **PASS (Pabitin multiplayer build)** — Gradle assembled the debug APK and passed all 20 tests, including mirrored lane filtering, simultaneous VS scoring and Team bonus pairing. Verified signature, ZIP integrity and packaged model. SHA-256: `5c5e38833b410d194908deccd1b6e9173ee470ebf817bf839e9f3f0e6738211c`.
+
+## Palayok and VS follow-up
+
+**NOT_TESTED (device)** — Retest Palayok around fast cross-body swipes like those at 1:56 in the 4:28 P30 Pro recording. In VS, briefly lower one hand during countdown and verify the number resumes without resetting. Hold the hand out of view longer and verify it returns to waiting. Verify that the bamboo and effects never cover the score or timer at the top of either lane. Repeat the same checks in Team.
+
+**PASS (local build)** — All 25 unit tests passed. Checked APK signature, archive and embedded Pose Lite model. SHA-256: `93da3a058f12b8308ddf4cffb7ad36fbbdf1c151fb56fbac1c7192ae023a0203`. The fixes still need a P30 Pro retest.

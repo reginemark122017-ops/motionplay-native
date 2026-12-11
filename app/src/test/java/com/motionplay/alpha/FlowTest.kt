@@ -8,6 +8,14 @@ import kotlin.random.Random
 
 class FlowTest {
     @Test
+    fun hidesASwipeCursorThatDriftsOntoTheOtherHand() {
+        val separated = listOf(Hand(.2f, .5f, 0), Hand(.8f, .5f, 1))
+        val merged = listOf(Hand(.77f, .5f, 0), Hand(.79f, .5f, 1))
+        assertEquals(listOf(merged[1]), distinctSwipeHands(merged, separated, 2f))
+        assertEquals(merged, distinctSwipeHands(merged, merged, 2f))
+    }
+
+    @Test
     fun liveTrackerCanSkipABlurredFrameWithoutPublishingAStaleHand() {
         val size = 80
         val pixels = Random(31).nextBytes(size * size)

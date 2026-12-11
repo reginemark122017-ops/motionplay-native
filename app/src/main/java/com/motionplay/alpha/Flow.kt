@@ -1,7 +1,14 @@
 package com.motionplay.alpha
 import kotlin.math.*
 
-data class Hand(val x: Float, val y: Float, val side: Int = 0)
+data class Hand(val x: Float, val y: Float, val side: Int = 0, val linkedFrom: Long? = null)
+
+internal fun distinctSwipeHands(hands: List<Hand>, seeds: List<Hand>, aspect: Float): List<Hand> {
+    if (hands.size != 2 || seeds.size != 2) return hands
+    fun distance(a: Hand, b: Hand) = hypot((a.x - b.x) * aspect, a.y - b.y)
+    if (distance(hands[0], hands[1]) >= .12f || distance(seeds[0], seeds[1]) < .24f) return hands
+    return listOf(hands.minBy { hand -> distance(hand, seeds.first { it.side == hand.side }) })
+}
 
 internal fun palmCenter(wrist: Hand?, pinky: Hand?, index: Hand?, thumb: Hand?): Hand? {
     if (pinky != null && index != null) {

@@ -2,6 +2,9 @@
 
 ## Unreleased — Filipino Games Edition Phase 1
 
+- Improved Palayok recovery after a blurred swipe by accepting a short scoring segment only when optical flow links it to the last confirmed sample. Suppressed two cursors collapsing onto the same hand when the pose anchors show separate hands.
+- Added a 450 ms tracking-loss grace period for the Pabitin VS and Team countdown. The timer pauses during a brief loss and resets after sustained loss. Draw the score and timer above the moving bamboo and effects.
+
 - Filtered ghost gloves from low-confidence pose landmarks. A hand now needs two reliable on-screen hand landmarks and a reliable shoulder or elbow on the same side before optical flow can follow it.
 
 - Added side-by-side VS and Team to Pabitin Fiesta. Both use the same camera and Pose Lite model. VS tracks individual lane scores and Team adds a shared score and a paired-catch bonus. Stand on opposite sides with one hand each visible to start the countdown.

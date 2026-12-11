@@ -12,11 +12,14 @@ internal class SwipeHistory {
         earlier = null
     }
 
-    fun origin(side: Int, stamp: Long, extended: Boolean): Cursor? {
+    fun origin(side: Int, stamp: Long, extended: Boolean, linkedFrom: Long? = null): Cursor? {
         val recent = previous ?: return null
         if (stamp - recent.stamp !in 1..90) return null
-        val last = recent.cursors[side] ?: return null
+        val last = recent.cursors[side]
         val older = earlier ?: return last
+        if (last == null) {
+            return if (linkedFrom == older.stamp && stamp - older.stamp in 1..95) older.cursors[side] else null
+        }
         return if (extended && stamp - older.stamp <= 120 && recent.stamp - older.stamp in 1..90) {
             older.cursors[side] ?: last
         } else last

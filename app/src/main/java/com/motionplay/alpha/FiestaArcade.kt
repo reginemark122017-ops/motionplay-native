@@ -40,7 +40,9 @@ internal class FiestaArcade(
     private var pabitinMatch: PabitinMatch? = null
     private var matchHits = emptyList<Pair<Int, Prize>>()
     private var matchHitAt = 0L
-    private var bothReady = false
+    private val readyCountdown = ReadyCountdown()
+    @Volatile var palayokTracking = false
+        private set
     @Volatile var multiplayerTracking = false
         private set
     private var family = false
@@ -150,6 +152,7 @@ internal class FiestaArcade(
 
     private fun transition(next: Shelf, now: Long) {
         stage = next
+        palayokTracking = game == ArcadeGame.PALAYOK && next == Shelf.ROUND
         multiplayerTracking = pabitinMatch != null && (next == Shelf.COUNTDOWN || next == Shelf.ROUND)
         dwell.reset()
         suppressArrivalHover = next == Shelf.RESULTS
@@ -254,7 +257,7 @@ internal class FiestaArcade(
                 round = if (pabitinMatch == null) {
                     ArcadeRound(game, difficulty, if (difficulty == Difficulty.TODDLER) Lesson.PICTURES else lesson, filipino)
                 } else null
-                bothReady = false
+                readyCountdown.reset()
                 matchHits = emptyList()
                 countdown = 3_000L
                 lastBeat = 0
@@ -305,20 +308,18 @@ internal class FiestaArcade(
         }
     }
 
-    private fun tick(now: Long, stamp: Long, cursors: Map<Int, Cursor>, aspect: Float) {
+    private fun tick(now: Long, stamp: Long, cursors: Map<Int, Cursor>, aspect: Float, links: Map<Int, Long>) {
         val delta = if (lastTick == 0L || suspended) 0L else (now - lastTick).coerceAtLeast(0)
         lastTick = now
         val match = pabitinMatch
         if (stage == Shelf.COUNTDOWN) {
             if (match != null) {
-                bothReady = cursors.keys.any { it / 2 == 0 } && cursors.keys.any { it / 2 == 1 }
-                if (!bothReady) {
-                    countdown = 3_000
-                    lastBeat = 0
-                    return
-                }
-            }
-            countdown -= delta
+                val ready = cursors.keys.any { it / 2 == 0 } && cursors.keys.any { it / 2 == 1 }
+                readyCountdown.update(delta, ready)
+                if (readyCountdown.waiting) lastBeat = 0
+                countdown = readyCountdown.remaining
+                if (!ready) return
+            } else countdown -= delta
             val beat = ((countdown + 999) / 1_000).toInt()
             if (beat != lastBeat && beat > 0) {
                 lastBeat = beat
@@ -358,11 +359,11 @@ internal class FiestaArcade(
             transition(Shelf.RESULTS, now)
             return
         }
-        if (cursors.isEmpty()) swipeHistory.clear()
+        if (cursors.isEmpty() && game != ArcadeGame.PALAYOK) swipeHistory.clear()
         if (stamp != lastFrame) {
             lastFrame = stamp
             for ((side, cursor) in cursors) {
-                val origin = swipeHistory.origin(side, stamp, extended = false)
+                val origin = swipeHistory.origin(side, stamp, extended = false, linkedFrom = links[side])
                 var event = session.attempt(cursor, origin, aspect, side)
                 if (game == ArcadeGame.PALAYOK && event == RoundEvent.NONE) {
                     val earlier = swipeHistory.origin(side, stamp, extended = true)
@@ -401,9 +402,9 @@ internal class FiestaArcade(
     }
 
     fun draw(c: Canvas, width: Int, height: Int, cursors: Map<Int, Cursor>,
-        visibleCursors: Map<Int, Cursor>, stamp: Long, now: Long) {
+        visibleCursors: Map<Int, Cursor>, stamp: Long, now: Long, links: Map<Int, Long>) {
         if (width <= 0 || height <= 0) return
-        tick(now, stamp, cursors, width.toFloat() / height)
+        tick(now, stamp, cursors, width.toFloat() / height, links)
         useDwell(visibleCursors, now)
         val state = c.save()
         c.scale(width / 1000f, height / 480f)
@@ -455,7 +456,7 @@ internal class FiestaArcade(
             Shelf.COUNTDOWN -> {
                 art.fill(c, 310f, 130f, 380f, 220f, 25f, art.navy)
                 art.text(c, game.title, 500f, 190f, 34f, center = true)
-                if (pabitinMatch != null && !bothReady) {
+                if (pabitinMatch != null && readyCountdown.waiting) {
                     art.text(c, tr("One player on each side", "Isang manlalaro sa bawat panig"), 500f, 252f, 19f, center = true)
                     art.text(c, tr("Show a hand and both shoulders", "Ipakita ang kamay at dalawang balikat"), 500f, 284f, 18f, art.yellow, true)
                 } else art.text(c, ((countdown + 999) / 1_000).coerceAtLeast(1).toString(), 500f, 303f, 95f, art.yellow, true)
@@ -574,6 +575,8 @@ internal class FiestaArcade(
 
     private fun drawMatch(c: Canvas, match: PabitinMatch, now: Long) {
         art.fill(c, 497f, 84f, 6f, 319f, 3f, art.cream)
+        match.lanes.forEachIndexed { lane, round -> art.field(c, round, lane) }
+        for ((_, at) in matchHits) art.burst(c, at, now - matchHitAt, performance.effects)
         val left = match.lanes[0].score
         val right = match.lanes[1].score
         art.fill(c, 157f, 36f, 180f, 44f, 12f, art.blue)
@@ -583,8 +586,6 @@ internal class FiestaArcade(
         art.fill(c, 352f, 36f, 296f, 44f, 12f, art.navy)
         val score = if (match.mode == PabitinMode.TEAM) "${tr("Team", "Koponan")} ${match.teamScore}" else "VS"
         art.text(c, "$score   ${match.timeLeft}s", 500f, 65f, 23f, center = true)
-        match.lanes.forEachIndexed { lane, round -> art.field(c, round, lane) }
-        for ((_, at) in matchHits) art.burst(c, at, now - matchHitAt, performance.effects)
     }
 
     private fun progress(button: ArcadeButton, now: Long) =

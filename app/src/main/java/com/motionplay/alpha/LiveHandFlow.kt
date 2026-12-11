@@ -14,7 +14,7 @@ internal class LiveHandFlow {
             tracks.remove(side)
             return null
         }
-        return Flow.move(track.frame, frame, track.hand)
+        return Flow.move(track.frame, frame, track.hand)?.copy(linkedFrom = track.stamp)
     }
 
     fun remember(hands: List<Hand>, allowed: List<Hand>, frame: Gray, stamp: Long) {
